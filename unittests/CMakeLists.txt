@@ -110,6 +110,14 @@ target_compile_definitions(cppbuild_tests PRIVATE BOB_FIXTURES="${CMAKE_CURRENT_
 if(MSVC)
     target_compile_options(cppbuild_tests PRIVATE /utf-8)
 endif()
+# A program of known use, for Process::usage().
+add_executable(usage_load fixtures/usage_load/usage_load.cpp)
+add_dependencies(cppbuild_tests usage_load)
+target_compile_definitions(cppbuild_tests PRIVATE USAGE_LOAD_EXE="$<TARGET_FILE:usage_load>")
+
+# profile_tests - the usage sampler and its history, with made-up readings.
+add_executable(profile_tests test_usage_sampler.cpp test_usage_history.cpp)
+target_link_libraries(profile_tests PRIVATE profile GTest::gtest_main)
 
 # remote_tests - the hosts of docs/remote-host-plan.md, against WSL when there is one (wslssh.h: over ssh too).
 add_executable(remote_tests test_remote.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_build.cpp test_remote_link.cpp test_remote_debug.cpp remotehost.h tempfolder.h wslssh.h)
@@ -182,13 +190,14 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_fuzzy_matcher.cpp ../ide/FuzzyMatcher.cpp
     test_quick_pick.cpp ../ide/QuickPickModel.cpp
     test_references_model.cpp ../ide/ReferencesModel.cpp ../extension/NativeEditControls/SymbolQueries.cpp
+    test_program_usage_model.cpp ../ide/profile/ProgramUsageModel.cpp ../ide/profile/UsageText.cpp
     test_file_search.cpp ../ide/FileSearch.cpp
     test_diff_text.cpp ../ide/git/DiffText.cpp ../ide/git/Declarations.cpp
     test_history_model.cpp ../ide/git/HistoryModel.cpp
     test_merge_result_model.cpp ../ide/git/MergeResultModel.cpp
     test_toolbars.cpp ../ide/CommandsController.cpp ../ide/ToolbarTray.cpp ../ide/ToolbarsController.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(ide_tests PRIVATE newui paths cppbuild classmodel claudepanel cmakemodel lex git remote cpptools cpptools_codegen GTest::gtest_main)
+target_link_libraries(ide_tests PRIVATE newui profile paths cppbuild classmodel claudepanel cmakemodel lex git remote cpptools cpptools_codegen GTest::gtest_main)
 cpptools_copy_libclang_dll(ide_tests)
 add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours
 target_compile_definitions(ide_tests PRIVATE COLOUR_TEST_EXE="$<TARGET_FILE:paths_tests>"

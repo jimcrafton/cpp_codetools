@@ -36,6 +36,7 @@
 #include "git/GitModel.h"
 #include "GoToController.h"
 #include "QuickPickController.h"
+#include "profile/ProgramUsageController.h"
 #include "ReferencesController.h"
 #include "RunController.h"
 #include "ToolbarTray.h"
@@ -160,6 +161,7 @@ namespace codetools
             {"View/Build", "view.build"},
             {"View/Problems", "view.problems"},
             {"View/References", "view.references"},
+            {"View/Performance", "view.performance"},
             {"View/Changes", "view.changes"},
             {"Git/Commit...", "view.changes"},
             {"Git/Repository", "view.repository"},
@@ -290,6 +292,7 @@ namespace codetools
         claude_ = root.createOwned<ClaudeController>(*mcp_, *explorer_, *build_, *debugger_);
         workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
         run_ = root.createOwned<RunController>();
+        usage_ = root.createOwned<ProgramUsageController>();
         newFile_ = root.createOwned<NewFileController>();
         newProject_ = root.createOwned<NewProjectController>();
         addTarget_ = root.createOwned<AddTargetController>();
@@ -380,6 +383,7 @@ namespace codetools
         goTo_->bind(context_, *quickPick_, *references_, *explorer_, { cpp_, bob_ });
         findInFiles_->bind(context_, *references_, *explorer_);
         debugger_->bind(context_);
+        usage_->bind(context_, *run_);
         mcp_->bind(context_);
         claude_->bind(context_);
         WorkspaceController::Parts parts;
@@ -851,6 +855,7 @@ namespace codetools
         // Views go with the window: what holds on to them lets go first.
         // The debugger first: ending the session wakes debug_* calls waiting for a stop, so the pipe's threads can be joined.
         debugger_->shutdown();
+        usage_->shutdown();   // it reads the program that run_ ends
         run_->shutdown();
         hosts_->shutdown();
         hostWork_->shutdown();

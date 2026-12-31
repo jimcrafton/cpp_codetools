@@ -50,6 +50,7 @@
 | Step over, into, out | F10, F11, Shift+F11 |
 | Toggle breakpoint | F9 |
 | Enable or disable breakpoint | Ctrl+F9 |
+| CPU and memory of the program | View > Performance (no key) |
 
 **Git**
 
@@ -100,6 +101,7 @@ Only what you changed needs to be there:
 | `bob.analysisTimeLimit` | `30` | Seconds before a bob check is given up |
 | `debug.breakOnBobTraps`, `debug.breakOnBobContracts` | `true` | Stops the debugger there |
 | `debug.showExternalCode` | `false` | Shows library functions in the call stack |
+| `performance.readingsPerSecond` | `4` | How often the Performance panel measures, 1 to 10. From the next start |
 | `terminal.profiles` | The three shells | `Name = command line`, separated by `;` |
 | `mcp.policy` | `"standard"` | Or `"read-only"`, `"full"` |
 | `claude.maxTurns` | `40` | Steps Claude may take for one prompt |

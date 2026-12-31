@@ -53,6 +53,18 @@ You can also:
 Conditional breakpoints, breakpoints on data, threads, memory and disassembly have no panel yet. Claude can use them for you, and so can
 [Python scripts](../py-codetools-module.md).
 
+## See CPU and memory
+
+**View > Performance** graphs what a program started with Ctrl+F5 uses while it runs, together with the programs it starts:
+
+- **CPU**, in processor cores in use: 1.8 is one core and most of another.
+- **Memory**, as private bytes: what the program has asked for. Below it are the working set (what is in RAM now) and the peak.
+
+Point at a graph to read both values at that time. The table lists each process; `conhost.exe` is what Windows adds to a console program. Every run is recorded from its start, also while the panel is
+closed, and stays until the next start. After an hour older parts get coarser, but short peaks stay visible. A program that ends within a moment
+can't be measured. If you start a program while you look at this panel, codetools comes back to it after the build; otherwise it shows the
+program's output. Programs you debug (F5) or run on a host aren't shown yet.
+
 ## Make an installer
 
 1. Set the path to `winstaller.exe` in Options.

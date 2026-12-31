@@ -9,8 +9,10 @@
 #include <build/process.h>
 
 #include <newui/controllers.h>
+#include <newui/delegate.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -45,6 +47,12 @@ namespace codetools
         bool starting() const { return pending_.has_value(); }
         // Why the last start started nothing; empty when it did, or still may.
         const std::string& notStarted() const { return notStarted_; }
+        // A program was started without the debugger, on this computer; its file name and pid (0: it has ended already). Main thread.
+        newui::Delegate<RunController, const std::string&, unsigned long> onProgramStarted;
+        // It ended, or is about to be ended because this goes: once for each start, and before the next one. Main thread.
+        newui::Delegate<RunController> onProgramEnded;
+        // What it and everything it started use now; nullopt when it isn't running. Any thread, until onProgramEnded.
+        std::optional<build::ProcessUsage> programUsage() const { return program_.usage(); }
         // Shift+F5.
         void stop();
         // Another folder is being opened: a start still waiting for its build is dropped.
@@ -82,6 +90,9 @@ namespace codetools
         void buildFinished(const build::Status& status);
         void launch(Mode mode, const LaunchPlan& plan, const std::string& target, bool byUser = true);
         void runProgram(const LaunchPlan& plan);
+        // The Performance panel is what the user looks at, where Output would cover it.
+        bool watchingUsage() const;
+        void programEnded();   // says so, unless that was done
         void runOnHost(Mode mode, const LaunchPlan& plan, const std::string& target);
         void runBuiltThere(Mode mode, const build::TargetInfo& target);
         // A bob uefi target: under QEMU with OVMF, or why not.
@@ -102,6 +113,9 @@ namespace codetools
         std::optional<Pending> pending_;
         std::string notStarted_;
         std::string programName_;
+        std::uint64_t programRun_ = 0;   // counts the starts: an end posted by an earlier one is dropped
+        bool backToUsage_ = false;       // it was when the start was asked for: the program's start goes back to it
+        bool programOpen_ = false;       // started was said, ended not yet
         bool alwaysLaunchChoice_ = false;
         build::Process program_;   // last: destroyed first
     };

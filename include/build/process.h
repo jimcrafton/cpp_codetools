@@ -96,6 +96,8 @@ public:
     // Blocks until the worker has delivered the exit.
     void wait();
     bool running() const;
+    // The child's; 0 when it isn't running.
+    unsigned long pid() const;
     // Process `pid` is the child or something it started (its job), while running.
     bool contains(unsigned long pid) const;
     // CPU time and memory of the child and everything it started; nullopt when nothing runs. Any thread; kill() doesn't wait for it.

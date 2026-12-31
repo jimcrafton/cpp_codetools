@@ -38,6 +38,8 @@ namespace codetools
         void clearProgram();
         // Brings the panel up with the Program tab.
         void showProgram();
+        // The Program tab is the one the panel has when it is next looked at.
+        void selectProgram();
         // The last maxChars characters of the IDE tab (lines still queued are moved in first).
         std::string tail(std::size_t maxChars);
 

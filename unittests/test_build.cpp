@@ -398,6 +398,8 @@ TEST(BuildProcess, UsageCoversTheTreeWhileItRuns) {
     const std::optional<ProcessUsage> usage = usageWith(process, "ping.exe");
     ASSERT_TRUE(usage.has_value());
     EXPECT_GE(usage->processes.size(), 2u);   // cmd too
+    EXPECT_NE(process.pid(), 0u);
+    EXPECT_TRUE(process.contains(process.pid()));
     std::uint64_t privateBytes = 0;
     std::uint64_t workingSet = 0;
     for (const ProcessUsage::Entry& entry : usage->processes) {
@@ -412,7 +414,63 @@ TEST(BuildProcess, UsageCoversTheTreeWhileItRuns) {
     EXPECT_EQ(usage->workingSet, workingSet);
     process.kill();
     process.wait();
+    EXPECT_EQ(process.pid(), 0u);
     EXPECT_FALSE(process.usage().has_value());
+}
+
+TEST(BuildProcess, UsageIsWithinFivePercentOfAKnownLoad) {
+    // usage_load holds 100 MB and keeps one core busy.
+    Process process;
+    ProcessOptions options;
+    options.args = {USAGE_LOAD_EXE};
+    options.lowPriority = false;
+    std::atomic<bool> ready{false};
+    std::string error;
+    ASSERT_TRUE(process.start(options, [&](const std::string&) { ready = true; }, nullptr, error)) << error;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!ready && std::chrono::steady_clock::now() < end) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_TRUE(ready);
+    double cores = 0.0;
+    for (int attempt = 0; attempt < 5 && (cores < 0.95 || cores > 1.05); ++attempt) {   // other programs can take the core for a while
+        const std::optional<ProcessUsage> before = process.usage();
+        const auto from = std::chrono::steady_clock::now();
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        const std::optional<ProcessUsage> after = process.usage();
+        const auto to = std::chrono::steady_clock::now();
+        ASSERT_TRUE(before && after);
+        cores = std::chrono::duration<double>(after->cpuTime - before->cpuTime).count() / std::chrono::duration<double>(to - from).count();
+        const double megabytes = static_cast<double>(after->privateBytes) / (1 << 20);
+        EXPECT_NEAR(megabytes, 100.0, 5.0);
+    }
+    EXPECT_NEAR(cores, 1.0, 0.05);
+}
+
+TEST(BuildProcess, ReadingUsageFourTimesASecondCostsUnderHalfAPercentOfACore) {
+    Process process;
+    ProcessOptions options;
+    options.rawCommandLine = "cmd.exe /d /c \"ping -n 30 127.0.0.1 >nul\"";
+    std::string error;
+    ASSERT_TRUE(process.start(options, nullptr, nullptr, error)) << error;
+    ASSERT_TRUE(usageWith(process, "ping.exe").has_value());
+    const auto threadTime = [] {
+        FILETIME created{};
+        FILETIME ended{};
+        FILETIME kernel{};
+        FILETIME user{};
+        ::GetThreadTimes(::GetCurrentThread(), &created, &ended, &kernel, &user);
+        return static_cast<double>(kernel.dwLowDateTime) + kernel.dwHighDateTime * 4294967296.0 + user.dwLowDateTime + user.dwHighDateTime * 4294967296.0;
+    };
+    const int readings = 2000;   // many: thread times go in steps of 16 ms
+    const double before = threadTime();
+    for (int i = 0; i < readings; ++i) {
+        ASSERT_TRUE(process.usage().has_value());
+    }
+    const double seconds = (threadTime() - before) / 1e7 / readings;
+    const double cores = seconds * 4.0;
+    std::printf("usage(): %.0f us; four a second: %.3f %% of a core\n", seconds * 1e6, cores * 100.0);
+    EXPECT_LT(cores, 0.005);
 }
 
 TEST(BuildProcess, UsageCountsTheCpuTimeOfAChildThatHasEnded) {

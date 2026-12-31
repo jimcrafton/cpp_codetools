@@ -59,7 +59,10 @@ add_custom_target(cpptools_version ALL
 # (below) needs. Deliberately reusing this one root for both rather than keeping the old binary
 # release around separately - one LLVM version for the whole project.
 
-set(CPPCODETOOLS_LLVM_ROOT "D:/code/LLVM-23.1.2" CACHE PATH
+# The defaults of this and the other dependency roots below are folders beside this checkout.
+get_filename_component(CPPCODETOOLS_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+
+set(CPPCODETOOLS_LLVM_ROOT "${CPPCODETOOLS_DEPS_DIR}/LLVM-23.1.2" CACHE PATH
     "Root of an LLVM+Clang install containing include/clang-c, lib/libclang.lib, bin/libclang.dll, and (for cpptools_codegen) lib/cmake/clang's Clang CMake package")
 
 # NO_CACHE: these must follow CPPCODETOOLS_LLVM_ROOT on every configure. Cached, they kept pointing
@@ -177,7 +180,7 @@ endif()
 # matching (case-insensitive) then picks the Debug path automatically for a --config Debug build
 # and the Release path (set by find_package(Clang) above) for --config Release, same as any other
 # multi-config imported target.
-set(CPPCODETOOLS_LLVM_ROOT_DEBUG "D:/code/LLVM-23.1.2_debug" CACHE PATH
+set(CPPCODETOOLS_LLVM_ROOT_DEBUG "${CPPCODETOOLS_DEPS_DIR}/LLVM-23.1.2_debug" CACHE PATH
     "Root of a Debug (/MDd) install of the same LLVM+Clang version as CPPCODETOOLS_LLVM_ROOT (built with -DCMAKE_BUILD_TYPE=Debug, then cmake --install'd) - patches in Debug-configuration library paths for cpptools_codegen's Clang imported targets so it can link into a --config Debug build. Leave unset/nonexistent to skip - cpptools_codegen will then only link in Release builds.")
 
 if(EXISTS "${CPPCODETOOLS_LLVM_ROOT_DEBUG}")
@@ -197,7 +200,12 @@ if(EXISTS "${CPPCODETOOLS_LLVM_ROOT_DEBUG}")
         endif()
     endforeach()
     unset(_cpptools_debug_clang_libs)
+    # Debug libraries need their own install's headers: assertions (on by default in a Debug LLVM) set
+    # LLVM_ENABLE_ABI_BREAKING_CHECKS in abi-breaking.h, which changes class layouts (LNK2038 when they differ).
+    set(CPPCODETOOLS_LLVM_INCLUDE_DIRS
+        "$<IF:$<CONFIG:Debug>,${CPPCODETOOLS_LLVM_ROOT_DEBUG}/include,${CPPCODETOOLS_LLVM_ROOT}/include>")
 else()
+    set(CPPCODETOOLS_LLVM_INCLUDE_DIRS ${LLVM_INCLUDE_DIRS})
     message(STATUS
         "CPPCODETOOLS_LLVM_ROOT_DEBUG='${CPPCODETOOLS_LLVM_ROOT_DEBUG}' not found - cpptools_codegen "
         "will only link in Release builds (see its CMakeLists.txt comment above).")
@@ -366,7 +374,7 @@ target_include_directories(cpptools_codegen PUBLIC include)
 # PRIVATE: only classinsertion.cpp itself needs Clang's headers - the public
 # cpptools_codegen/classinsertion.h above is deliberately Clang-opaque (plain std types only), so
 # consumers of this library don't need them too.
-target_include_directories(cpptools_codegen PRIVATE ${LLVM_INCLUDE_DIRS})
+target_include_directories(cpptools_codegen PRIVATE ${CPPCODETOOLS_LLVM_INCLUDE_DIRS})
 target_compile_definitions(cpptools_codegen PRIVATE ${LLVM_DEFINITIONS})
 target_link_libraries(cpptools_codegen PUBLIC clangTooling clangASTMatchers)
 
@@ -383,7 +391,7 @@ add_library(cpptools_analysis STATIC
     include/cpptools_analysis/templateanalysis.h)
 
 target_include_directories(cpptools_analysis PUBLIC include)
-target_include_directories(cpptools_analysis PRIVATE ${LLVM_INCLUDE_DIRS})
+target_include_directories(cpptools_analysis PRIVATE ${CPPCODETOOLS_LLVM_INCLUDE_DIRS})
 target_compile_definitions(cpptools_analysis PRIVATE ${LLVM_DEFINITIONS})
 target_link_libraries(cpptools_analysis PUBLIC clangTooling)
 
@@ -535,6 +543,18 @@ endfunction()
 
 cppdebug_copy_dbgeng(cppdebug_mcp)
 
+# profile - what a running program costs: readings, points, history (docs/profiler-plan.md). Standard library only.
+add_library(profile STATIC
+    src/profile/usagehistory.cpp
+    src/profile/usagesampler.cpp
+    include/profile/usage.h
+    include/profile/usagehistory.h
+    include/profile/usagesampler.h)
+target_include_directories(profile PUBLIC include)
+if(MSVC)
+    target_compile_options(profile PRIVATE /utf-8)
+endif()
+
 # cppbuild - the IDE's builds: a backend per kind of project (CMake: presets, configure, the File API), the VS build
 # environment, child processes in a job object, and the problems parsed from their output. std + Win32 + json5 only. See docs/ide-plan.md, I-3/I-4.
 add_library(cppbuild STATIC
@@ -575,7 +595,7 @@ target_include_directories(cppbuild PUBLIC include PRIVATE "${newui_SOURCE_DIR}/
 # mcp: JSON helpers for `bobc --diagnostics=json`'s lines.
 target_link_libraries(cppbuild PUBLIC cmakemodel PRIVATE lex mcp dbghelp)   # dbghelp: bob's crash dumps
 # bob's front end, compiled in from a bob checkout (bob's docs/tooling.md). Without one the IDE builds with bob analysis off.
-set(CPPCODETOOLS_BOB_ROOT "D:/code/bob" CACHE PATH "A bob checkout: its tooling libraries for the IDE, and its programs and bobc for the tests")
+set(CPPCODETOOLS_BOB_ROOT "${CPPCODETOOLS_DEPS_DIR}/bob" CACHE PATH "A bob checkout: its tooling libraries for the IDE, and its programs and bobc for the tests")
 if(EXISTS "${CPPCODETOOLS_BOB_ROOT}/src/tooling/CMakeLists.txt")
     set(BOB_TOOLING_ONLY ON)
     add_subdirectory("${CPPCODETOOLS_BOB_ROOT}" bob EXCLUDE_FROM_ALL)
@@ -591,7 +611,7 @@ if(MSVC)
 endif()
 # winstaller.exe makes the installers (Build > Build Installer). This one is for the tests, goes beside a codetools.exe
 # built here, and ships in its installer.
-set(CPPCODETOOLS_WINSTALLER_ROOT "D:/code/winstaller" CACHE PATH "A winstaller checkout with a built winstaller.exe")
+set(CPPCODETOOLS_WINSTALLER_ROOT "${CPPCODETOOLS_DEPS_DIR}/winstaller" CACHE PATH "A winstaller checkout with a built winstaller.exe")
 set(CPPCODETOOLS_WINSTALLER "${CPPCODETOOLS_WINSTALLER_ROOT}/out/ninja/ninja-release/winstaller.exe")
 
 # The bundled Python (cmake/python.cmake): the Claude panel's sidecar and the embedded interpreter.
@@ -1016,6 +1036,11 @@ add_executable(codetools
     ide/Askpass.cpp
     ide/remote/HostsController.cpp
     ide/remote/HostWorkController.cpp
+    ide/profile/ProgramUsageController.cpp
+    ide/profile/ProgramUsageModel.cpp
+    ide/profile/ProgramUsagePanel.cpp
+    ide/profile/UsageGraph.cpp
+    ide/profile/UsageText.cpp
     ide/ProjectCreator.cpp
     ide/ProjectTemplates.cpp
     ide/FileSearch.cpp
@@ -1102,7 +1127,7 @@ add_executable(codetools
     ide/Workspace.cpp
     ide/WorkspaceController.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting git remote)
+target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting git remote profile)
 target_compile_definitions(codetools PRIVATE CPPTOOLS_PYTHON_DEV_HOME="${CPPTOOLS_PYTHON_HOME}")
 # The bridge MCP clients start lives next to the IDE it launches.
 add_dependencies(codetools codetools_mcp codetools_askpass)

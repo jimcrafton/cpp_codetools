@@ -35,6 +35,7 @@ add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp co
     codetools_git_tests.cpp
     codetools_references_tests.cpp
     codetools_goto_tests.cpp
+    codetools_performance_tests.cpp
     codetools_toolbar_tests.cpp
     codetools_format_tests.cpp codetools_editing_tests.cpp
     codetools_newfile_tests.cpp

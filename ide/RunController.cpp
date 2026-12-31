@@ -25,6 +25,8 @@ namespace codetools
 {
     namespace
     {
+        constexpr const char* kUsagePanel = "performance";   // ProgramUsageController's
+
         std::string exitText(int code)
         {
             char text[32];
@@ -156,6 +158,7 @@ namespace codetools
         {
             return;   // already building for a start
         }
+        backToUsage_ = watchingUsage();   // before the build shows its panel
         if ((mode == Mode::Host || build_->onHost()) && !hostReady())
         {
             return;
@@ -470,8 +473,28 @@ namespace codetools
         }
     }
 
+    bool RunController::watchingUsage() const
+    {
+        const newui::DockLayout& layout = context_->docks->layout();
+        const newui::PanelInfo* usage = layout.find(kUsagePanel);
+        const newui::PanelInfo* output = layout.find("output");
+        return usage != nullptr && output != nullptr && !usage->floating && !output->floating && usage->side == output->side &&
+               !context_->docks->dockCollapsed(usage->side) && layout.selected(usage->side) == kUsagePanel;
+    }
+
+    void RunController::programEnded()
+    {
+        if (programOpen_)
+        {
+            programOpen_ = false;
+            onProgramEnded(*this);
+        }
+    }
+
     void RunController::runProgram(const LaunchPlan& plan)
     {
+        programEnded();   // the last one's end may still be on its way
+        const std::uint64_t run = ++programRun_;
         build::ProcessOptions options;
         options.rawCommandLine = build::quoteArgument(plan.exe.u8string()) + (plan.args.empty() ? "" : " " + plan.args);
         options.cwd = plan.cwd;
@@ -484,21 +507,37 @@ namespace codetools
         programName_ = plan.exe.filename().u8string();
         context_->output->clearProgram();
         OutputController::appendProgram("> " + options.rawCommandLine);
-        context_->output->showProgram();
+        if (backToUsage_)
+        {
+            context_->output->selectProgram();
+            context_->docks->showPanel(kUsagePanel);
+        }
+        else
+        {
+            context_->output->showProgram();
+        }
         std::string error;
         // The end is said on the process's thread, after its last line.
-        const auto ended = [this, loop = &newui::RunLoop::current(), name = programName_, started = std::chrono::steady_clock::now()](int code) {
+        const auto ended = [this, run, loop = &newui::RunLoop::current(), name = programName_, started = std::chrono::steady_clock::now()](int code) {
             char seconds[32];
             std::snprintf(seconds, sizeof(seconds), " (%.1f s)", std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
             const bool stopped = code == build::Process::kKilledExitCode;
             OutputController::appendProgram("== " + name + (stopped ? " stopped" : " exited with code " + exitText(code)) + seconds + " ==");
-            loop->post(this, [this]() { context_->commands->invalidate(); });   // withdrawn by shutdown()
+            loop->post(this, [this, run]() {   // withdrawn by shutdown()
+                if (run == programRun_)
+                {
+                    programEnded();
+                }
+                context_->commands->invalidate();
+            });
         };
         if (!program_.start(options, [](const std::string& line) { OutputController::appendProgram(line); }, ended, error))
         {
             say(error);
             return;
         }
+        programOpen_ = true;
+        onProgramStarted(*this, programName_, program_.pid());
         context_->status(programName_ + " started");
         context_->commands->invalidate();
     }
@@ -634,6 +673,7 @@ namespace codetools
     void RunController::shutdown()
     {
         pending_.reset();
+        programEnded();   // whoever reads it stops first
         program_.kill();
         program_.wait();
         if (newui::RunLoop::current())
