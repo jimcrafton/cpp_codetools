@@ -144,6 +144,11 @@ endfunction()
 
 # Every executable that links libclang::libclang needs libclang.dll next to it at runtime
 # (a plain IMPORTED SHARED target doesn't do this automatically on Windows).
+file(GLOB CPPCODETOOLS_CLANG_HEADERS "${CPPCODETOOLS_LLVM_ROOT}/lib/clang/*/include")
+if(NOT EXISTS "${CPPCODETOOLS_CLANG_HEADERS}/stddef.h")
+    message(FATAL_ERROR "clang's own headers (lib/clang/<version>/include) not found under CPPCODETOOLS_LLVM_ROOT='${CPPCODETOOLS_LLVM_ROOT}'")
+endif()
+
 function(cpptools_copy_libclang_dll target)
     cpptools_runtime_copy(${target} libclang "${CPPCODETOOLS_LIBCLANG_DLL}" "")
 endfunction()
@@ -729,6 +734,9 @@ add_library(remote STATIC
     src/remote/debuggers.cpp
     include/remote/debuggers.h
     include/remote/debugpipe.h
+    src/remote/headers.cpp
+    src/remote/hostfiles.h
+    include/remote/headers.h
     src/remote/cmakebackend.cpp
     include/remote/cmakebackend.h
     include/remote/process.h
@@ -1152,6 +1160,8 @@ if(CPPTOOLS_GUI_AUTOMATION)
     target_compile_definitions(codetools PRIVATE CPPTOOLS_GUI_AUTOMATION)
 endif()
 cpptools_copy_libclang_dll(codetools)
+# clang's own headers (stddef.h, the intrinsics), for code that is built on a host: libclang can't read gcc's.
+cpptools_runtime_copy(codetools clang_headers "${CPPCODETOOLS_CLANG_HEADERS}" clang/include)
 cppdebug_copy_dbgeng(codetools)
 cpptools_copy_resources(codetools editor "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls/Resources")
 cpptools_copy_resources(codetools ide "${CMAKE_CURRENT_SOURCE_DIR}/ide/Resources")

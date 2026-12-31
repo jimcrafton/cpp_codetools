@@ -680,6 +680,7 @@ namespace codetools
             cpptools::setProjectCompileDatabase(root.string(), database.string());
             onBuildTreeChanged(*this, database.u8string());
         }
+        showHostEditing();
 
         const build::Status status = session_.status();
         if (status.firstLine != shownRun_)
@@ -787,6 +788,27 @@ namespace codetools
         {
             leaveHost();
         }
+    }
+
+    void BuildController::showHostEditing()
+    {
+        const std::shared_ptr<build::Backend> backend = session_.backend();
+        const build::HostEditing now = backend != nullptr ? backend->editing() : build::HostEditing{};
+        if (!now.note.empty() && now.note != hostEditing_.note)
+        {
+            OutputController::append("remote: " + now.note);
+        }
+        const bool changed = now.database != hostEditing_.database || (!now.database.empty() && now.revision != hostEditing_.revision);
+        hostEditing_ = now;
+        if (!changed)
+        {
+            return;
+        }
+        // The explorer keeps this computer's build tree: its programs are here.
+        const bool there = !now.database.empty();
+        cpptools::setProjectCompileDatabase(compileRoot_.string(), (there ? now.database : compileDatabase_).string(), there);
+        CodeToolsVsix::WorkspaceInfo::instance().compileDatabaseChanged();
+        onCompileCommandsChanged(*this);
     }
 
     void BuildController::watchBobProject()

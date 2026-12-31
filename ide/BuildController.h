@@ -130,6 +130,8 @@ namespace codetools
         newui::Delegate<BuildController, const std::string&> onBuildTreeChanged;
         // The backend that builds the open folder on the host offered.
         newui::Delegate<BuildController, std::shared_ptr<build::Backend>&> onMakeHostBackend;
+        // Open C++ files are compiled another way now: on a host, or here again, or with other headers.
+        newui::Delegate<BuildController> onCompileCommandsChanged;
         // The session changed (a run's output, the presets, the folder's build system or its files): look again.
         newui::Delegate<BuildController> onSessionChanged;
         // A run has ended, its output and problems shown.
@@ -196,6 +198,8 @@ namespace codetools
         std::string hostPreset_;     // what the user picked last there
         std::filesystem::path compileDatabase_;   // what cpptools::setProjectCompileDatabase was last told
         std::filesystem::path compileRoot_;
+        build::HostEditing hostEditing_;          // what the editors were last given for the host
+        void showHostEditing();
         // bob.json5 as last seen (B-2): made, edited or removed, the folder's backend is found again.
         std::filesystem::path bobProjectFolder_;
         std::optional<std::filesystem::file_time_type> bobProjectStamp_;

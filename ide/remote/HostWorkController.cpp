@@ -102,6 +102,7 @@ namespace codetools
             options.agent = hosts_->agent();
             options.git = git_->client();
             options.work = workspace_->hostWork();
+            options.builtinHeaders = std::filesystem::u8path(newui::Bundle::instance().executableDir()) / "clang" / "include";
             backend = std::make_shared<remote::RemoteCMakeBackend>(std::move(options));
             return newui::SyncReturn::Handled;
         });

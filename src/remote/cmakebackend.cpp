@@ -1,5 +1,7 @@
 #include "remote/cmakebackend.h"
 
+#include "hostfiles.h"
+#include "remote/headers.h"
 #include "remote/work.h"
 
 #include <build/cmakebackend.h>
@@ -26,45 +28,6 @@ constexpr std::size_t kMaxCores = 256;
 constexpr int kPollMs = 100;
 
 const std::atomic<bool> kNever{false};
-
-bool nameChar(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || static_cast<unsigned char>(c) >= 0x80;
-}
-
-// Every `from` that is a whole path or the start of one, as `to`.
-std::string replaceFolder(const std::string& text, const std::string& from, const std::string& to) {
-    std::string out;
-    std::size_t at = 0;
-    for (std::size_t found = text.find(from); found != std::string::npos; found = text.find(from, at)) {
-        const std::size_t end = found + from.size();
-        const bool whole = (found == 0 || !nameChar(text[found - 1])) && (end == text.size() || !nameChar(text[end]));
-        out.append(text, at, found - at);
-        out += whole ? to : from;
-        at = end;
-    }
-    return out.append(text, at, std::string::npos);
-}
-
-// Can be a file's name on Windows.
-bool windowsName(const std::string& part) {
-    if (part.empty() || part.find_first_of("\\:*?\"<>|") != std::string::npos || part.back() == '.' || part.back() == ' ') {
-        return false;
-    }
-    for (const char c : part) {
-        if (static_cast<unsigned char>(c) < ' ') {
-            return false;
-        }
-    }
-    static const std::regex device("(con|prn|aux|nul|com[0-9]|lpt[0-9])([.].*)?", std::regex::icase);
-    return !std::regex_match(part, device);
-}
-
-bool writeFile(const fs::path& file, const std::string& bytes) {
-    std::ofstream out(file, std::ios::binary | std::ios::trunc);
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    out.close();
-    return static_cast<bool>(out);
-}
 
 class HostRunner : public build::Runner {
 public:
@@ -217,6 +180,14 @@ RemoteCMakeBackend::RemoteCMakeBackend(Options options)
 RemoteCMakeBackend::~RemoteCMakeBackend() {
     if (loader_.joinable()) {
         loader_.join();
+    }
+    ending_ = true;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        editorWake_.notify_all();
+    }
+    if (editorWorker_.joinable()) {
+        editorWorker_.join();
     }
 }
 
@@ -380,7 +351,7 @@ bool RemoteCMakeBackend::buildSteps(const std::string& choice, build::Action act
 
 std::unique_ptr<build::OutputParser> RemoteCMakeBackend::parser(const std::string& choice) const {
     const fs::path outside = cache_ / "files";
-    return std::make_unique<HostOutputParser>(map_, buildFolder(choice), outside, [agent = options_.agent, cwd = options_.info.home, outside, inside = cacheIsInside()](const std::vector<std::string>& files) {
+    return std::make_unique<HostOutputParser>(map_, buildFolder(choice), outside, [agent = options_.agent, cwd = options_.info.home, outside, inside = isInside(outside)](const std::vector<std::string>& files) {
         if (inside) {
             fetchFiles(agent, cwd, outside, files);
         }
@@ -391,26 +362,24 @@ void RemoteCMakeBackend::fetchFiles(const std::shared_ptr<Agent>& agent, const s
     for (const std::string& file : files) {
         const fs::path copy = HostOutputParser::copyOf(outside, file);
         const HostOutput got = runOnHost(agent, {"cat", "--", file}, cwd, kNever, kMaxFetched);
-        if (copy.empty() || !got.ok()) {
+        if (copy.empty() || !got.ok() || !paths::isUnder(paths::CheckedPath::check(copy.parent_path().wstring()), paths::CheckedPath::check(outside.wstring()))) {
             continue;
         }
         std::error_code ec;
         fs::create_directories(copy.parent_path(), ec);
-        fs::permissions(copy, fs::perms::owner_write, fs::perm_options::add, ec);
-        if (writeFile(copy, got.out)) {
-            fs::permissions(copy, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove, ec);   // an edit would go nowhere
-        }
+        bool written = false;
+        writeCopy(copy, got.out, written);
     }
 }
 
-bool RemoteCMakeBackend::cacheIsInside() const {
-    return paths::isUnder(paths::CheckedPath::check(cache_.wstring()), paths::CheckedPath::check(options_.folder.wstring()));
+bool RemoteCMakeBackend::isInside(const fs::path& folder) const {
+    return paths::isUnder(paths::CheckedPath::check(folder.wstring()), paths::CheckedPath::check(options_.folder.wstring()));
 }
 
 void RemoteCMakeBackend::fetchReply(const std::string& choice) {
     const std::string folder = buildFolder(choice);
     const fs::path here = buildDir(choice);
-    if (folder.rfind(workFolder_ + "/", 0) != 0 || !cacheIsInside()) {
+    if (folder.rfind(workFolder_ + "/", 0) != 0 || !isInside(here / ".cmake" / "api" / "v1")) {
         return;
     }
     const fs::path api = here / ".cmake" / "api" / "v1";
@@ -458,10 +427,10 @@ void RemoteCMakeBackend::fetchReply(const std::string& choice) {
     }
     fs::remove_all(api / "reply", ec);
     fs::rename(fresh, api / "reply", ec);
-    // As the host has it: for RH-5, which gives the editor flags for Linux code.
+    // As the host has it; HostHeaders makes the editors' of it.
     const HostOutput commands = runOnHost(options_.agent, {"cat", "--", folder + "/compile_commands.json"}, options_.info.home, cancel_, kMaxReply);
     if (commands.ok()) {
-        writeFile(here / "compile_commands.host.json", commands.out);
+        writeFile(here / HostHeaders::kCommands, commands.out);
     }
 }
 
@@ -472,7 +441,7 @@ void RemoteCMakeBackend::readCache(const std::string& choice) {
         configuration = build::configurationOf(presets_, choice);
     }
     std::vector<build::TargetInfo> targets;
-    if (!choice.empty() && cacheIsInside()) {
+    if (!choice.empty() && isInside(cache_)) {
         std::lock_guard<std::mutex> lock(cacheMutex_);
         const cmakemodel::LoadResult loaded = cmakemodel::loadFileApi(buildDir(choice).u8string(), configuration);
         targets = build::targetsOf(loaded.model, {});
@@ -496,6 +465,7 @@ void RemoteCMakeBackend::watch(const std::string& choice) {
     if (watched_ != choice) {
         watched_ = choice;
         targets_.clear();
+        editing_.database.clear();
         ++version_;
     }
 }
@@ -510,6 +480,7 @@ void RemoteCMakeBackend::refreshTargets() {
         loader_.join();
     }
     loader_ = std::thread([this, choice]() { readCache(choice); });
+    prepareEditing(choice);
 }
 
 void RemoteCMakeBackend::readTargetsNow(const std::string& choice) {
@@ -518,6 +489,81 @@ void RemoteCMakeBackend::readTargetsNow(const std::string& choice) {
         fetchReply(choice);
     }
     readCache(choice);
+    prepareEditing(choice);
+}
+
+build::HostEditing RemoteCMakeBackend::editing() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return editing_;
+}
+
+void RemoteCMakeBackend::prepareEditing(const std::string& choice) {
+    if (options_.info.system != "Linux" || !isInside(cache_)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (choice.empty() || choice != watched_) {
+        return;
+    }
+    editorWanted_ = choice;
+    if (!editorWorker_.joinable()) {
+        editorWorker_ = std::thread([this]() { editorMain(); });
+    }
+    editorWake_.notify_all();
+}
+
+void RemoteCMakeBackend::editorMain() {
+    HostHeaders headers({options_.agent, options_.info.home, map_, cache_, options_.builtinHeaders});
+    while (true) {
+        std::string choice;
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            editorWake_.wait(lock, [this]() { return ending_ || !editorWanted_.empty(); });
+            if (ending_) {
+                return;
+            }
+            choice.swap(editorWanted_);
+        }
+        const fs::path here = buildDir(choice);
+        std::string commands;
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex_);
+            commands = readFile(here / HostHeaders::kCommands);
+        }
+        const auto show = [this, &choice](const std::function<void(build::HostEditing&)>& change) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (watched_ == choice) {
+                change(editing_);
+                ++version_;
+            }
+        };
+        if (commands.empty()) {
+            show([this](build::HostEditing& editing) {
+                editing.note = "the editors keep this computer's compile commands until the project has been configured on " + options_.host;
+            });
+            continue;
+        }
+        std::error_code ec;
+        if (fs::exists(here / "compile_commands.json", ec)) {   // the last connection's, until it has been looked at
+            show([&here](build::HostEditing& editing) { editing.database = here; });
+        }
+        const HostHeaders::Result result = headers.update(buildFolder(choice), here, commands, ending_, [this, &show](const std::string& line) {
+            show([this, &line](build::HostEditing& editing) { editing.note = options_.host + ": " + line; });
+        });
+        if (ending_) {
+            return;
+        }
+        show([this, &result, &here](build::HostEditing& editing) {
+            if (result.ready) {
+                editing.database = here;
+                editing.revision += result.changed ? 1 : 0;
+                editing.note = "the editors read C++ as " + options_.host + " does (" + result.target + ")" +
+                               (result.copied == 0 ? std::string() : ", with " + std::to_string(result.copied) + " new or changed headers copied");
+            } else {
+                editing.note = "the editors can't read C++ as " + options_.host + " does: " + result.problem;
+            }
+        });
+    }
 }
 
 std::vector<build::TargetInfo> RemoteCMakeBackend::targets() const {

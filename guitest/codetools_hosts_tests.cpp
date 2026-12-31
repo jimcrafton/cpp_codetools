@@ -260,7 +260,7 @@ TEST_F(HostsGui, ACompileErrorOnTheHostIsMarkedInTheEditorHere) {
     EXPECT_NE(output.find(" on Here =="), std::string::npos) << output;
     EXPECT_NE(output.find("main.cpp:3:12: error: "), std::string::npos) << output;
     // The file here, which only the host's compiler finds wrong.
-    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.property("cppEditorStatusProblems", "text").find("1 problem") != std::string::npos; }))
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.property("cppEditorStatusProblems", "text").find("problem") != std::string::npos; }))   // clang finds it too, once it has the host's headers
         << app.property("cppEditorStatusProblems", "text");
     app.hoverText("cppEditorText", text.find("missing") + 2);
     EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() {
@@ -280,6 +280,30 @@ TEST_F(HostsGui, ACompileErrorOnTheHostIsMarkedInTheEditorHere) {
     EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return !app.find("toolbar.buildHost").visible; }));
     EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("buildHost") == "This computer"; })) << app.textOf("buildHost");
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return agents().empty(); })) << agents();
+}
+
+// RH-5: Linux code has no false errors while it is built on the host, and is this computer's again after that.
+TEST_F(HostsGui, LinuxCodeIsReadAsTheHostReadsItWhileItBuildsThere) {
+    if (!canDebugThere()) {
+        GTEST_SKIP() << "no WSL, or no cmake, g++ and gdb in it";
+    }
+    const std::string text = "#include <sys/epoll.h>\n#include <unistd.h>\n#ifndef __linux__\nint only = ;\n#endif\nint main() {\n    return ::close(epoll_create1(EPOLL_CLOEXEC));\n}\n";
+    writeTiny(text);
+    guitest::App app(CODETOOLS_EXE, arguments("Here = wsl", {}, false));
+    const auto problems = [&](bool some) {
+        return waitFor(std::chrono::seconds(20), [&]() { return (app.property("cppEditorStatusProblems", "text").find("problem") != std::string::npos) == some; });
+    };
+    openThere(app, text, 1);
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(problems(true)) << "nothing is known of the host's headers before its first build";
+    app.chooseMenuItem("menuBar", "Build", "Build");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(40), [&]() { return app.textOf("outputText").find("the editors read C++ as Here does (x86_64-") != std::string::npos; })) << app.textOf("outputText");
+    EXPECT_TRUE(problems(false)) << app.property("cppEditorStatusProblems", "text") << "\n" << app.textOf("buildOutput");
+    app.click("buildHost");
+    app.key(VK_UP);
+    app.key(VK_RETURN);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("buildHost") == "This computer"; })) << app.textOf("buildHost");
+    EXPECT_TRUE(problems(true)) << "read as this computer does again";
 }
 
 // RH-4: "F5 stops at a breakpoint in a Linux program", built there, on the line of the file here.

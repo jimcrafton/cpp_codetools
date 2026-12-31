@@ -108,7 +108,11 @@ them, delete them there, and push again.
 **Building on the host.** The Build Host toolbar shows while you are connected and the folder is a CMake project. Pick the host in it, and Configure,
 Build, Rebuild and Clean run there with the host's own CMake and compiler. Every build sends your changes first. Presets are those meant for the host
 (a `condition` on `${hostSystemName}`), and the build folder must be inside the project. Problems open your files here; one in a header of the host
-opens a read-only copy. Editors keep the flags of the preset you use on this computer. Disconnecting goes back to "This computer".
+opens a read-only copy. Disconnecting goes back to "This computer".
+
+**Editing Linux code.** While the host is picked, the C++ editors read your code as its compiler does: `<unistd.h>` is found, and `#ifdef __linux__`
+code isn't faded. This starts once the project has been configured there. The first time, codetools copies the host's headers to `.codetools\remote`
+in the background; Output says when it is done. Go to Definition opens those copies, read-only. The explorer keeps showing this computer's build.
 
 **F5 and Ctrl+F5 on the host.** With the host picked in the Build Host toolbar they build there and start the program there. A Linux program built
 here is sent and started there too, while you are connected. Breakpoints, stepping, the call stack, locals and watches work on your files here. The

@@ -28,6 +28,9 @@ are, and codetools names them.
 **My program waits for input that I can't give.** Ctrl+F5 on this computer gives it no keyboard. Run it in the Terminal. On a host you type to it in
 the Terminal panel's Program tab.
 
+**Linux code shows errors, or `#ifdef __linux__` is faded.** Pick the host in the Build Host toolbar and build once: the editors need its headers and
+compile commands. If it stays, Output says why after "remote:". Building again picks up a library you installed there.
+
 **My program crashed on the host.** Start it with F5 to stop at the crash, or open what it left: **Debug > Open Core Dump on Host...**. When there is none,
 turn on **Options > Remote Hosts > Keep core dumps** and run it again.
 

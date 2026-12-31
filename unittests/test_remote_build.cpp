@@ -6,6 +6,9 @@
 #include <remote/cmakebackend.h>
 #include <remote/debuggers.h>
 
+#include <cpptools/compileflags.h>
+#include <cpptools/parser.h>
+
 #include <build/presets.h>
 #include <build/session.h>
 
@@ -119,6 +122,7 @@ protected:
         options.info.home = home_.folder();
         options.agent = std::shared_ptr<Agent>(std::shared_ptr<Agent>(), &host_->agent);
         options.work = "proj";
+        options.builtinHeaders = CLANG_HEADERS;
         session_.setFolder(project_.path(), std::make_shared<RemoteCMakeBackend>(options));
         ASSERT_TRUE(session_.select("linux"));
     }
@@ -183,6 +187,97 @@ TEST_F(RemoteBuild, AnErrorThereIsAProblemInTheFileHere) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     EXPECT_EQ(session_.targets().size(), 2u);
+}
+
+// RH-5: "No false errors in a POSIX source file", with the host's headers, what its build generates, and the flags only gcc knows.
+TEST_F(RemoteBuild, TheEditorsReadLinuxCodeAsTheHostDoes) {
+    project_.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny C CXX)\nconfigure_file(version.h.in made/version.h)\n"
+                                     "add_executable(tiny main.cpp plain.c)\ntarget_include_directories(tiny PRIVATE ${CMAKE_BINARY_DIR}/made include)\n"
+                                     "target_compile_definitions(tiny PRIVATE \"NAME=\\\"a b\\\"\")\n"
+                                     "target_compile_options(tiny PRIVATE -Wall -Werror -Wduplicated-cond -fno-tree-vectorize -march=native)\n"
+                                     "target_precompile_headers(tiny PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_SOURCE_DIR}/include/all.h>)\n");
+    project_.write("version.h.in", "#define VERSION 1\n");
+    project_.write("include/all.h", "#pragma once\n#include <string>\n");
+    project_.write("include/plain.h", "#pragma once\n#include <stddef.h>\nstatic inline int *made(void *from) { return from; }\n");
+    const std::string code = "#include <arpa/inet.h>\n#include <dirent.h>\n#include <fcntl.h>\n#include <filesystem>\n#include <immintrin.h>\n#include <iostream>\n#include <map>\n#include <netdb.h>\n"
+                             "#include <pthread.h>\n#include <regex>\n#include <signal.h>\n#include <spawn.h>\n#include <sys/epoll.h>\n#include <sys/mman.h>\n#include <sys/socket.h>\n#include <sys/wait.h>\n"
+                             "#include <termios.h>\n#include <thread>\n#include <unistd.h>\n#include <vector>\n#include \"version.h\"\n"
+                             "#ifndef __linux__\n#error not Linux\n#endif\n#ifdef _WIN32\n#error Windows\n#endif\n"
+                             "int main() {\n    const std::string name = NAME;\n    int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);\n    __m128i four = _mm_set1_epi32(VERSION);\n"
+                             "    std::thread t([] { ::usleep(1); });\n    t.join();\n    std::cout << name << ::getpid() << _mm_cvtsi128_si32(four) << std::filesystem::exists(\"/proc\");\n    return ::close(fd);\n}\n";
+    project_.write("main.cpp", code);
+    project_.write("plain.c", "#include <stdlib.h>\n#include <unistd.h>\n#include \"plain.h\"\nint class(void) {\n    int *numbers = malloc(4);\n    free(made(numbers));\n    return isatty(0);\n}\n");
+
+    EXPECT_TRUE(run(build::Action::Build).succeeded) << outputOf(session_);
+    const auto settled = [this](std::uint64_t past) {
+        for (int i = 0; i < 600; ++i) {
+            const build::HostEditing now = session_.backend()->editing();
+            if (now.revision > past && !now.database.empty()) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        return false;
+    };
+    const auto began = std::chrono::steady_clock::now();
+    ASSERT_TRUE(settled(0)) << session_.backend()->editing().note;
+    std::cout << "headers: " << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count() << " ms; " << session_.backend()->editing().note << "\n";
+    const fs::path here = project_.path() / ".codetools" / "remote" / "Here";
+    EXPECT_EQ(session_.backend()->editing().database, here / "linux");
+
+    cpptools::setProjectCompileDatabase(project_.path().string(), (here / "linux").string(), true);
+    const auto errors = [this](const std::string& file, const std::string& text) {
+        const cpptools::CompileFlags flags = cpptools::compileFlagsFor((project_.path() / file).string());
+        EXPECT_TRUE(flags.forHost);
+        cpptools::Session session;
+        std::string out;
+        for (const cpptools::Diagnostic& d : session.update((project_.path() / file).string(), text, flags.args).diagnostics) {
+            out += d.message + "\n";
+        }
+        return out;
+    };
+    const auto textOf = [this](const std::string& file) {
+        std::ifstream in(project_.path() / file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    EXPECT_EQ(errors("main.cpp", code), "");
+    EXPECT_NE(errors("main.cpp", code + "int bad = missing;\n").find("missing"), std::string::npos) << "a real one is still one";
+    EXPECT_EQ(errors("plain.c", textOf("plain.c")), "") << "as C";
+    EXPECT_EQ(errors("new.cpp", "#include <sys/inotify.h>\nint watcher = inotify_init();\n"), "") << "not built yet, and a header nothing used before";
+    const fs::path vector = here / "files" / "usr" / "include" / "c++";
+    ASSERT_TRUE(fs::exists(vector));
+
+    // Again: nothing to copy. Then only what the build makes is another.
+    const std::uint64_t first = session_.backend()->editing().revision;
+    EXPECT_TRUE(run(build::Action::Build).succeeded);
+    project_.write("version.h.in", "#define VERSION 22\n");
+    EXPECT_TRUE(run(build::Action::Build).succeeded) << outputOf(session_);
+    ASSERT_TRUE(settled(first)) << session_.backend()->editing().note;
+    EXPECT_EQ(session_.backend()->editing().revision, first + 1);
+    EXPECT_NE(session_.backend()->editing().note.find("with 1 new or changed headers"), std::string::npos) << session_.backend()->editing().note;
+    EXPECT_EQ(textOf(".codetools/remote/Here/linux/generated/made/version.h"), "#define VERSION 22\n");
+
+    // Another preset has nothing yet.
+    ASSERT_TRUE(session_.select("home"));
+    EXPECT_TRUE(session_.backend()->editing().database.empty());
+    cpptools::setProjectCompileDatabase("", "");
+}
+
+// A cloned repository may bring a .codetools of its own, with a link in it.
+TEST_F(RemoteBuild, NothingIsWrittenThroughALinkInTheCache) {
+    const TempFolder elsewhere("elsewhere");
+    const fs::path here = project_.path() / ".codetools" / "remote" / "Here";
+    fs::create_directories(here);
+    ASSERT_EQ(std::system(("mklink /J \"" + (here / "files").string() + "\" \"" + elsewhere.path().string() + "\" >nul").c_str()), 0);
+    project_.write("lib/helper.cpp", "#include <memory>\nstruct A { A(int); };\nstd::unique_ptr<A> a = std::make_unique<A>(\"x\", 2);\nint helper() { return 7; }\n");
+    EXPECT_FALSE(run(build::Action::Build).succeeded);
+    for (int i = 0; i < 300 && session_.backend()->editing().note.find("can't") == std::string::npos && session_.backend()->editing().revision == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    EXPECT_NE(session_.backend()->editing().note.find("leads out of the project"), std::string::npos) << session_.backend()->editing().note;
+    EXPECT_TRUE(session_.backend()->editing().database.empty());
+    EXPECT_TRUE(fs::is_empty(elsewhere.path()));
+    fs::remove(here / "files");
 }
 
 TEST_F(RemoteBuild, AProblemInAHeaderOfTheHostOpensACopyOfIt) {

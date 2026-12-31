@@ -18,7 +18,7 @@ namespace CodeToolsVsix
     // cpptools::compileFlagsFor(path) with the build's own include folders and definitions for the target that owns the
     // file added (settings may be null, or not know the file). compile_commands.json may not cover a target - the tests,
     // a library that needs LLVM - and the file then misses a -D or a -I; CMake's File API has them all. The origin names
-    // the target when it contributed. WorkspaceInfo's includeFolders() are searched last.
+    // the target when it contributed. A host's flags stay as they are. WorkspaceInfo's includeFolders() are searched last.
     cpptools::CompileFlags compileFlagsWithBuild(const std::string& path, const cmakemodel::CompileSettingsIndex* settings);
 
     // What the host says is open: the workspace's root folder(s) - the solution's folder, or the folder
@@ -63,6 +63,8 @@ namespace CodeToolsVsix
         // thread. Each change bumps compileSettingsVersion(), so something that cached flags can tell they are stale.
         void setCompileSettings(std::shared_ptr<const cmakemodel::CompileSettingsIndex> settings);
         unsigned compileSettingsVersion() const;
+        // cpptools::setProjectCompileDatabase() was given another one, or what is in it changed. Any thread.
+        void compileDatabaseChanged();
 
         // The user's include folders for every project (UTF-8). Any thread; a change bumps compileSettingsVersion().
         void setIncludeFolders(std::vector<std::string> folders);

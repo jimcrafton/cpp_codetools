@@ -1,6 +1,6 @@
 # Remote host development: plan
 
-*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 to RH-4 ("Where RH-4 stands").*
+*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 to RH-5 ("Where RH-4 stands", "Editing Linux code on Windows").*
 
 Goal: codetools on Windows pushes the open project to a Linux machine, builds it there with problems back in the editors, runs it, and debugs it with F5.
 
@@ -187,7 +187,7 @@ Details that will bite otherwise:
 - Every run pushes first; files changed there stop it. Nothing is configured again when the host has CMake's cache, its reply and, where the preset
   asks for them, the compile commands. Built-in presets use Make when the host has no Ninja. Builds use all the host's processors.
 - **What comes back** is in `.codetools/remote/<host>/<preset>/`: CMake's reply, with the project's folder replaced by the one here, and the compile
-  commands as they are there (`compile_commands.host.json`, for RH-5). Until RH-5 the editors and the explorer keep this computer's preset.
+  commands as they are there (`compile_commands.host.json`). RH-5 makes the editors' of them. The explorer keeps this computer's preset.
 - A problem in one of the host's own headers opens a read-only copy, `.codetools/remote/<host>/files/<path>`, fetched when a step ends (30 files of
   4 MB at most). A name that Windows can't have, or would read as something else, gets no copy.
 - ld's `undefined reference` and `multiple definition` are problems too, without a line.
@@ -228,7 +228,7 @@ RH-2, RH-3 and RH-4.
 
 ### Where RH-4 stands (2026-12-30)
 
-Done: the interface (69b8514), `dbg::DapSession` (116f366), and **F5 / Ctrl+F5 on the host** in the IDE. Then **program input** and **core dumps**, which ends RH-4. Left: RH-5.
+Done: the interface (69b8514), `dbg::DapSession` (116f366), and **F5 / Ctrl+F5 on the host** in the IDE. Then **program input** and **core dumps**, which ends RH-4.
 
 - **F5 on the host.** `LaunchOptions::host`, `dbg::SwitchSession`, `remote/debuggers.h` and `HostWorkController::onDebugReady`: how they fit together is
   in `design/build-debug-git.md`. Tested in WSL (unit tests, and a GUI test with gdb) with gdb 15.1 and lldb-dap 20.1.2: a project built there stops on the line of the file here.
@@ -290,6 +290,24 @@ Without this, a file that includes `<unistd.h>` shows false errors, and `#ifdef 
 - Write a translated `compile_commands.json`: host paths mapped to the project and the cache, `--target=<host triple>` added, GCC-only flags dropped. Hand it to `setProjectCompileDatabase()`.
 - The cache is on a local drive, so the `LocalFiles` protection keeps working.
 - Known gap: a few Linux kernel headers differ only in case.
+
+**As built (2026-12-31):** `remote::HostHeaders` (`include/remote/headers.h`), run by `RemoteCMakeBackend` on a thread of its own after each run on
+the host, and when the host or a preset is picked. A build never waits for it.
+
+- **When:** the editors change over once the project has been configured on the host, and go back when "This computer" is picked or the connection
+  ends. The last copy is used at once after connecting again, then checked.
+- **clang's own headers ship with the IDE** (`clang/include` beside the exe, 9 MB). A first try with gcc's `immintrin.h` and the like gave 2,693
+  errors in one POSIX file, with clang's none. gcc's come last, for `omp.h`.
+- **What is copied:** every folder the host's compilers search, each other folder the build names (`-I/opt/x/include`), and the headers the build makes
+  (`.codetools/remote/<host>/<preset>/generated`). Files over 4 MB and folders like `/usr` itself are left out. A folder is copied again only when a
+  name, size or time in it changed (0.04 s to find out).
+- **Measured with WSL:** 5,340 files, 90 MB, 4 to 6 s the first time. They are kept per project and host, since nothing may be written elsewhere.
+- **Flags:** only the ones known to matter for reading code are kept, so the host can't put one on libclang's command line. `-Werror` goes, as clang
+  warns of other things than gcc; so does `-march=native`, which would mean this computer's processor. Without `-std=`, the compiler's default is asked.
+- C files are read as C (this computer's own flags still read them as C++). The include folders of Options and of this computer's targets are left out.
+- A link inside `.codetools` that leads elsewhere stops the copy; fetching a header a problem is in checks that now too.
+- **Not yet:** Mac hosts, the explorer's targets from the host, stepping into a copied header while debugging. The symbol index is not made again
+  for the host. A project file whose name differs from a system header only in capitals (`String.h`) hides it, as in builds on Windows.
 
 ## Security (extends `ide-mcp-security.md`)
 

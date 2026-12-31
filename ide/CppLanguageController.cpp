@@ -25,6 +25,13 @@ namespace codetools
         LanguageController::bind(context);
         explorer_ = &explorer;
         build_ = &build;
+        connect(build.onCompileCommandsChanged, [this](BuildController&) {
+            for (const OpenDocument& document : openDocuments())
+            {
+                document.editor->analyzeAgain();
+            }
+            return newui::SyncReturn::Handled;
+        });
     }
 
     void CppLanguageController::documentsChanged(const std::vector<OpenDocument>& documents)

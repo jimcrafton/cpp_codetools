@@ -9,6 +9,7 @@
 #include <build/presets.h>
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -67,6 +68,7 @@ public:
         std::shared_ptr<Agent> agent;
         std::shared_ptr<git::Client> git;      // the folder's repository; may be null
         std::string work;                      // the project's work folder there (remote/work.h)
+        std::filesystem::path builtinHeaders;  // clang's own, for the editors (remote/headers.h)
     };
 
     explicit RemoteCMakeBackend(Options options);
@@ -94,6 +96,7 @@ public:
     void readTargetsNow(const std::string& choice) override;
     std::vector<build::TargetInfo> targets() const override;
     std::filesystem::path outputOf(const std::string&, const std::string&) const override { return {}; }   // nothing of it is here
+    build::HostEditing editing() const override;
     std::uint64_t version() const override { return version_.load(); }
     bool prepare(const std::string& choice, build::Environment& env, const std::function<void(const std::string&)>& say, std::string& error) override;
     bool needsConfigure(const std::string& choice) const override;
@@ -103,9 +106,13 @@ public:
 
 private:
     build::ConfigurePreset configureOf(const std::string& choice) const;
-    bool cacheIsInside() const;   // .codetools may be a link that leads elsewhere
+    // In the project's folder really: .codetools, or a folder in it, may be a link that leads elsewhere.
+    bool isInside(const std::filesystem::path& folder) const;
     void fetchReply(const std::string& choice);
     void readCache(const std::string& choice);
+    // On a thread of its own, after a run and for another choice: the headers and compile commands for the editors.
+    void prepareEditing(const std::string& choice);
+    void editorMain();
     static void fetchFiles(const std::shared_ptr<Agent>& agent, const std::string& cwd, const std::filesystem::path& outside, const std::vector<std::string>& files);
 
     const Options options_;
@@ -124,6 +131,11 @@ private:
     std::size_t cores_ = 1;
     std::mutex cacheMutex_;   // the files in cache_
     std::thread loader_;      // refreshTargets(); from one thread only
+    build::HostEditing editing_;            // these with mutex_
+    std::string editorWanted_;
+    std::condition_variable editorWake_;
+    std::atomic<bool> ending_{false};
+    std::thread editorWorker_;
 };
 
 } // namespace remote

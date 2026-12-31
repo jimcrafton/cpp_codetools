@@ -28,7 +28,10 @@ Details worth knowing:
 
 - **On a host**, the backend is `remote::RemoteCMakeBackend`: it pushes the project in `prepare()`, its `Runner` starts CMake through the agent, and
   `HostOutputParser` turns the host's file names into this computer's before `DiagnosticParser` sees them. `BuildController` swaps it in when the
-  user picks the host, and keeps giving the editors this computer's build folder (`localBuildDir()`).
+  user picks the host, and keeps giving the explorer this computer's build folder (`localBuildDir()`).
+- **The editors' flags on a host** come from `Backend::editing()`: a folder with a `compile_commands.json` that `remote::HostHeaders` made of the host's,
+  naming copies of its headers. `BuildController::showHostEditing()` gives it to `cpptools::setProjectCompileDatabase(..., forHost)`, and
+  `onCompileCommandsChanged` has the open files analyzed again. `CompileFlags::forHost` keeps this computer's include folders out of them.
 
 ## Running
 
