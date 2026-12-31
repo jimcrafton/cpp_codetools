@@ -174,7 +174,7 @@ TEST(CodetoolsPerformanceGui, AProgramThatEndsAtOnceAndClosingDuringARun) {
     project.write("mode.txt", "load");
     app.key(VK_F5, true);
     ASSERT_TRUE(programSays(app, "mode load")) << app.textOf("outputText");
-    app.chooseMenuItem("menuBar", "View", "Performance");   // a start brings Output's Program tab to the front
+    // The panel shows what it says only while it is in front: the start came back to it after the build.
     ASSERT_TRUE(waitFor(std::chrono::seconds(30), [&]() { return label(app, "usageSummary").rfind("running", 0) == 0 && points(app) >= 4; }))
         << label(app, "usageSummary") << "\n" << app.textOf("programText") << "\n" << app.textOf("outputText");
     EXPECT_FALSE(::DeleteFileW(project.exe().c_str())) << "it is running";

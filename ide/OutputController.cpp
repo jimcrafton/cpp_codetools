@@ -136,6 +136,11 @@ namespace codetools
     void OutputController::showProgram()
     {
         context_->docks->showPanel("output");
+        selectProgram();
+    }
+
+    void OutputController::selectProgram()
+    {
         if (tabs_ != nullptr)
         {
             tabs_->setSelectedIndex(kProgramTab);

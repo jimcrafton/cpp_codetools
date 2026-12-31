@@ -62,7 +62,8 @@ Conditional breakpoints, breakpoints on data, threads, memory and disassembly ha
 
 Point at a graph to read both values at that time. The table lists each process; `conhost.exe` is what Windows adds to a console program. Every run is recorded from its start, also while the panel is
 closed, and stays until the next start. After an hour older parts get coarser, but short peaks stay visible. A program that ends within a moment
-can't be measured. Programs you debug (F5) or run on a host aren't shown yet.
+can't be measured. If you start a program while you look at this panel, codetools comes back to it after the build; otherwise it shows the
+program's output. Programs you debug (F5) or run on a host aren't shown yet.
 
 ## Make an installer
 

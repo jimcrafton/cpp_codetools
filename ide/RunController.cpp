@@ -25,6 +25,8 @@ namespace codetools
 {
     namespace
     {
+        constexpr const char* kUsagePanel = "performance";   // ProgramUsageController's
+
         std::string exitText(int code)
         {
             char text[32];
@@ -128,6 +130,7 @@ namespace codetools
         {
             return;   // already building for a start
         }
+        backToUsage_ = watchingUsage();   // before the build shows its panel
         if (mode == Mode::Host && (!hostWork_->connected() || hostWork_->busy()))
         {
             say(hostWork_->busy() ? "the host is still busy with the last thing; Shift+F5 stops it" : "connect to a host first: Tools > Connect to Host...");
@@ -433,6 +436,15 @@ namespace codetools
         }
     }
 
+    bool RunController::watchingUsage() const
+    {
+        const newui::DockLayout& layout = context_->docks->layout();
+        const newui::PanelInfo* usage = layout.find(kUsagePanel);
+        const newui::PanelInfo* output = layout.find("output");
+        return usage != nullptr && output != nullptr && !usage->floating && !output->floating && usage->side == output->side &&
+               !context_->docks->dockCollapsed(usage->side) && layout.selected(usage->side) == kUsagePanel;
+    }
+
     void RunController::programEnded()
     {
         if (programOpen_)
@@ -458,7 +470,15 @@ namespace codetools
         programName_ = plan.exe.filename().u8string();
         context_->output->clearProgram();
         OutputController::appendProgram("> " + options.rawCommandLine);
-        context_->output->showProgram();
+        if (backToUsage_)
+        {
+            context_->output->selectProgram();
+            context_->docks->showPanel(kUsagePanel);
+        }
+        else
+        {
+            context_->output->showProgram();
+        }
         std::string error;
         // The end is said on the process's thread, after its last line.
         const auto ended = [this, run, loop = &newui::RunLoop::current(), name = programName_, started = std::chrono::steady_clock::now()](int code) {

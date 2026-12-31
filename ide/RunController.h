@@ -86,6 +86,8 @@ namespace codetools
         void buildFinished(const build::Status& status);
         void launch(Mode mode, const LaunchPlan& plan, const std::string& target);
         void runProgram(const LaunchPlan& plan);
+        // The Performance panel is what the user looks at, where Output would cover it.
+        bool watchingUsage() const;
         void programEnded();   // says so, unless that was done
         void runOnHost(const LaunchPlan& plan, const std::string& target);
         // A bob uefi target: under QEMU with OVMF, or why not.
@@ -107,6 +109,7 @@ namespace codetools
         std::string notStarted_;
         std::string programName_;
         std::uint64_t programRun_ = 0;   // counts the starts: an end posted by an earlier one is dropped
+        bool backToUsage_ = false;       // it was when the start was asked for: the program's start goes back to it
         bool programOpen_ = false;       // started was said, ended not yet
         bool alwaysLaunchChoice_ = false;
         build::Process program_;   // last: destroyed first

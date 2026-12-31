@@ -309,6 +309,7 @@ Sample-based PGO compiles again using a recorded profile. MSVC announced it in M
   next start, and before `shutdown()` ends the program: whoever reads it has stopped by then.
 - **`ProgramUsageController`** starts and stops the sampler on these. Its points are posted with the run's number; one of an earlier run is dropped.
 - **Hidden**, the model still records; the panel works out and draws nothing, and catches up when it is painted again.
+- **Ctrl+F5 with the panel in front** comes back to it when the program starts, instead of to Output.
 - **Setting:** `performance.readingsPerSecond`, 1 to 10, from the next start.
 - **A program that ends before a second reading** has no graph: "ended before it could be measured". A bob uefi target shows QEMU, which runs it.
 - **Cost:** 0.13 ms of CPU a reading for two processes (Debug build), so 0.05% of a core at 4 a second (`cppbuild_tests` prints it).
