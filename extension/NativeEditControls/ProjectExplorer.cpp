@@ -532,6 +532,7 @@ namespace CodeToolsVsix
         tree_->onMouseDown.add(this, &ProjectExplorer::handleTreeMouseDown);
         tree_->controller().onDataChanged.add(this, &ProjectExplorer::handleTreeDataChanged);
         ownProject_ = sub->createOwned<ProjectModel>();
+        rowTooltip_ = sub->createOwned<HoverTooltip>();
         setProjectModel(nullptr);
         // The "+" of a Products row, a program's Run and Debug; the press leaves the selection as it is.
         addPressed_ = tree_->onRowPressed.add([this](newui::TreeView&, const std::vector<std::size_t>& path, const newui::Point& at, std::uint32_t, bool& claimed) {
@@ -540,7 +541,7 @@ namespace CodeToolsVsix
             if (node != nullptr && node->runButtons && row && loop_ != nullptr && at.x >= ExplorerItem::runLeft(row->width()) &&
                 at.x < row->width() - ExplorerItem::kEdgePad) {
                 claimed = true;
-                rowTooltip_.hide();
+                rowTooltip_->hide();
                 const ProductAction action = at.x < ExplorerItem::addLeft(row->width()) ? ProductAction::Run : ProductAction::Debug;
                 loop_->post(this, [this, target = node->text, action]() { onRunProduct(*this, target, action); });
                 return newui::SyncReturn::Handled;
@@ -549,7 +550,7 @@ namespace CodeToolsVsix
                 return newui::SyncReturn::Ignored;
             }
             claimed = true;
-            rowTooltip_.hide();
+            rowTooltip_->hide();
             loop_->post(this, [this, where = *node->add]() { addAt(where); });   // after the press, whose tail takes the focus
             return newui::SyncReturn::Handled;
         });
@@ -580,11 +581,11 @@ namespace CodeToolsVsix
                                   : at && point.x - at->left() >= ExplorerItem::addLeft(at->width()) ? "Add to " + node->text
                                   : node != nullptr ? node->problems : std::string();
             if (tip.empty() || draft_ || tree_->rootView() == nullptr) {
-                rowTooltip_.hide();
+                rowTooltip_->hide();
                 return newui::SyncReturn::Ignored;
             }
             const newui::Point screen = tree_->localToScreen(newui::Point(point.x, point.y + kTooltipOffset));
-            rowTooltip_.show(newui::win32::toHWND(tree_->rootView()->windowHandle()), long(screen.x), long(screen.y), utf8ToWide(tip));
+            rowTooltip_->show(*tree_, screen, tip);
             return newui::SyncReturn::Ignored;
         });
         undoKeyConnection_ = tree_->onKeyDown.add([this](newui::View&, std::uint32_t keys, int, int, std::uint32_t vk) {
@@ -598,7 +599,7 @@ namespace CodeToolsVsix
             return newui::SyncReturn::Handled;
         });
         leaveConnection_ = tree_->onMouseLeft.add([this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
-            rowTooltip_.hide();
+            rowTooltip_->hide();
             return newui::SyncReturn::Ignored;
         });
         // A class row dragged out (onto a diagram) carries its qualified name.
@@ -694,7 +695,7 @@ namespace CodeToolsVsix
         projectChanged_ = newui::ScopedConnection();
         projectFreeing_ = newui::ScopedConnection();
         addPressed_ = newui::ScopedConnection();
-        rowTooltip_.hide();
+        rowTooltip_->hide();
         if (modeControl_ != nullptr) {
             modeControl_->onSelectionChanged.remove(modeConnection_);
         }

@@ -93,7 +93,7 @@ namespace codetools
         std::vector<Band> bands_;   // left to right
         bool arranging_ = false;    // hiding an item lays its parent out again
         std::size_t rows_ = 1;
-        std::unique_ptr<CodeToolsVsix::HoverTooltip> tooltip_;   // a native window, not a component
+        CodeToolsVsix::HoverTooltip* tooltip_;   // ours
         newui::RunLoop::TimerHandle tooltipTimer_ = newui::RunLoop::kInvalidTimerHandle;
     };
 }

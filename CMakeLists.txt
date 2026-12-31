@@ -878,6 +878,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/PropertiesModel.cpp
     extension/NativeEditControls/PropertyItem.cpp
     extension/NativeEditControls/PropertiesGrid.cpp
+    extension/NativeEditControls/HoverTooltip.cpp
     extension/NativeEditControls/IssuesPopup.cpp
     extension/NativeEditControls/IncludeGraphLayout.cpp
     extension/NativeEditControls/IncludeGraphPopup.cpp
@@ -1069,6 +1070,7 @@ add_executable(codetools
     ide/profile/CallBands.cpp
     ide/profile/FlameCanvas.cpp
     ide/profile/ProfileBuildDialog.cpp
+    ide/profile/ProfileCode.cpp
     ide/profile/ProfileController.cpp
     ide/profile/ProfileLayout.cpp
     ide/profile/ProfileModel.cpp

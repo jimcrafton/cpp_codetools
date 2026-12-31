@@ -374,7 +374,7 @@ namespace CodeToolsVsix
         static constexpr std::chrono::milliseconds kTooltipWatch{ 100 };
         newui::RunLoop::TimerHandle tooltipWatch_ = newui::RunLoop::kInvalidTimerHandle;
         static constexpr float kTooltipOffset = 18.0f;   // below the pointer
-        HoverTooltip problemTooltip_;   // problems first; showHover() answers when there are none
+        HoverTooltip* problemTooltip_ = nullptr;   // the text control's. Problems first; showHover() answers when there are none
         void restartHoverTimer(std::size_t offset, const newui::Point& screen);
         void stopHoverTimer();
         newui::RunLoop::TimerHandle hoverTimer_ = newui::RunLoop::kInvalidTimerHandle;

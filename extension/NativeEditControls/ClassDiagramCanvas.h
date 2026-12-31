@@ -183,7 +183,7 @@ namespace CodeToolsVsix
         newui::SyncReturn handleMouseUp(newui::View&, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
         // A row's problems (class edit checks) on hover.
         void showRowProblems(const newui::Point& point);
-        HoverTooltip rowTooltip_;
+        HoverTooltip* rowTooltip_ = nullptr;   // ours
         static constexpr float kTooltipOffset = 18.0f;
         newui::SyncReturn handleDoubleClick(newui::View&, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys);
         newui::SyncReturn handleWheel(newui::View&, const newui::Point& point, float delta);

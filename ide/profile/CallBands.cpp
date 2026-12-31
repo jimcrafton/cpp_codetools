@@ -46,7 +46,7 @@ namespace codetools
             return newui::SyncReturn::Ignored;
         });
         connect(onMouseDown, [this](newui::View&, const newui::Point& at, std::uint32_t buttons, std::uint32_t) {
-            tip_.hide();
+            tip_->hide();
             if (newui::RootView* root = rootView())
             {
                 root->setFocusedSubView(this);
@@ -60,15 +60,15 @@ namespace codetools
         });
         connect(onMouseMove, [this](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
             const std::optional<Place> place = placeAt(at);
-            tip_.over(*this, at, place ? tipOf(side(place->callee)[place->index], place->callee) : std::string());
+            tip_->over(*this, at, place ? tipOf(side(place->callee)[place->index], place->callee) : std::string());
             return newui::SyncReturn::Handled;
         });
         connect(onMouseLeft, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
-            tip_.hide();
+            tip_->hide();
             return newui::SyncReturn::Ignored;
         });
         connect(onKeyDown, [this](newui::View&, std::uint32_t, int, int, std::uint32_t key) {
-            tip_.hide();
+            tip_->hide();
             switch (key)
             {
             case newui::vkLeftArrow:
@@ -102,7 +102,7 @@ namespace codetools
 
     void CallBands::beforeDestruction()
     {
-        tip_.hide();
+        tip_->hide();
         newui::SubView::beforeDestruction();
     }
 

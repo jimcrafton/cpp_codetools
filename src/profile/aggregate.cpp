@@ -99,6 +99,32 @@ std::vector<Relation> relations(const CallTree& tree, const Totals& totals, std:
     return made;
 }
 
+// The samples of a selection, by the profile's nodes they are in. nullopt: cancelled.
+struct NodeCounts {
+    std::size_t samples = 0;
+    std::vector<std::size_t> byNode;
+};
+
+std::optional<NodeCounts> countNodes(const Profile& profile, const Selection& selection, const std::atomic<bool>* cancelled) {
+    const auto before = [](const Profile::Sample& sample, std::uint64_t time) { return sample.timeNs < time; };
+    const auto first = std::lower_bound(profile.samples.begin(), profile.samples.end(), selection.fromNs, before);
+    const auto last = selection.toNs <= selection.fromNs ? first : std::lower_bound(first, profile.samples.end(), selection.toNs, before);
+    std::vector<std::uint32_t> threads = selection.threads;
+    std::sort(threads.begin(), threads.end());
+    NodeCounts counts;
+    counts.byNode.assign(profile.nodes.size(), 0);
+    for (auto sample = first; sample != last; ++sample) {
+        if (stopped(cancelled, static_cast<std::size_t>(sample - first))) {
+            return std::nullopt;
+        }
+        if (threads.empty() || std::binary_search(threads.begin(), threads.end(), sample->tid)) {
+            ++counts.byNode[sample->node];
+            ++counts.samples;
+        }
+    }
+    return counts;
+}
+
 } // namespace
 
 bool isSystemSource(const std::string& path) {
@@ -155,23 +181,13 @@ CallTree::CallTree(const Profile& profile, const Options& options, const std::at
 }
 
 std::optional<Totals> aggregate(const Profile& profile, const CallTree& tree, const Selection& selection, const std::atomic<bool>* cancelled) {
-    const auto before = [](const Profile::Sample& sample, std::uint64_t time) { return sample.timeNs < time; };
-    const auto first = std::lower_bound(profile.samples.begin(), profile.samples.end(), selection.fromNs, before);
-    const auto last = selection.toNs <= selection.fromNs ? first : std::lower_bound(first, profile.samples.end(), selection.toNs, before);
-    std::vector<std::uint32_t> threads = selection.threads;
-    std::sort(threads.begin(), threads.end());
-
-    Totals totals;
-    std::vector<std::size_t> byNode(profile.nodes.size(), 0);   // the profile's
-    for (auto sample = first; sample != last; ++sample) {
-        if (stopped(cancelled, static_cast<std::size_t>(sample - first))) {
-            return std::nullopt;
-        }
-        if (threads.empty() || std::binary_search(threads.begin(), threads.end(), sample->tid)) {
-            ++byNode[sample->node];
-            ++totals.samples;
-        }
+    const std::optional<NodeCounts> counts = countNodes(profile, selection, cancelled);
+    if (!counts) {
+        return std::nullopt;
     }
+    const std::vector<std::size_t>& byNode = counts->byNode;
+    Totals totals;
+    totals.samples = counts->samples;
 
     const std::vector<CallTree::Node>& nodes = tree.nodes();
     const std::vector<CallTree::Place>& places = tree.places();
@@ -216,6 +232,47 @@ std::optional<Totals> aggregate(const Profile& profile, const CallTree& tree, co
         return std::tie(b.own, b.total, module(a), name(a)) < std::tie(a.own, a.total, module(b), name(b));
     });
     return totals;
+}
+
+std::optional<std::vector<GroupSamples>> samplesOf(const Profile& profile, const CallTree& tree, const Selection& selection, const std::vector<std::uint32_t>& groupOf,
+                                                   std::size_t groups, const std::atomic<bool>* cancelled) {
+    std::optional<NodeCounts> counts = countNodes(profile, selection, cancelled);
+    if (!counts) {
+        return std::nullopt;
+    }
+    const std::vector<Profile::Node>& nodes = profile.nodes;
+    const std::vector<CallTree::Place>& places = tree.places();
+    std::vector<GroupSamples> made(groups);
+    std::vector<std::size_t>& samples = counts->byNode;
+    for (std::size_t i = 0; i < places.size(); ++i) {
+        if (samples[i] != 0 && places[i].frame != Profile::kNone && groupOf[places[i].frame] != Profile::kNone) {
+            made[groupOf[places[i].frame]].own += samples[i];
+        }
+    }
+    for (std::size_t i = nodes.size(); i-- > 0;) {
+        if (nodes[i].caller != Profile::kNone) {
+            samples[nodes[i].caller] += samples[i];   // from here on with everything below
+        }
+    }
+    // A node's group when the tree shows its frame: one that is left out has the place of its caller.
+    const auto groupAt = [&](std::uint32_t node) { return places[node].frame == nodes[node].frame ? groupOf[nodes[node].frame] : Profile::kNone; };
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (stopped(cancelled, i)) {
+            return std::nullopt;
+        }
+        const std::uint32_t group = samples[i] == 0 ? Profile::kNone : groupAt(static_cast<std::uint32_t>(i));
+        if (group == Profile::kNone) {
+            continue;
+        }
+        std::uint32_t at = nodes[i].caller;
+        while (at != Profile::kNone && groupAt(at) != group) {
+            at = nodes[at].caller;
+        }
+        if (at == Profile::kNone) {
+            made[group].total += samples[i];
+        }
+    }
+    return made;
 }
 
 std::vector<Relation> callersOf(const CallTree& tree, const Totals& totals, std::uint32_t function) {

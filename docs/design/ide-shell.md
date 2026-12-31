@@ -105,6 +105,13 @@ Colors in `.newui` files are given as roles (`backgroundRole`, `textRole`, `bord
 between light and dark. A color literal, or a role's name used as a color, is read once and stays wrong after a switch.
 Editor colors are described in [fonts-and-colors.md](../fonts-and-colors.md).
 
+### Tooltips
+
+A view that draws its own parts says things about them with a `CodeToolsVsix::HoverTooltip`: `createOwned<HoverTooltip>()` in the
+constructor, then `show(view, screenPoint, text)` and `hide()`. Its window is a newui `PopupTool` that Windows looks through for the mouse, so
+it never takes a click or the focus. Nothing tells a view that its tab was hidden or that a dialog came up, and then no mouse-leave comes. Hiding on
+leave is enough for most views; `CppEditor::showTooltip` and `ProfileTip` also watch the pointer with a timer. GUI tests read it with `App::tooltipText()`.
+
 ## Shutdown
 
 `frameShouldClose` asks about unsaved edits, one question for all files. Then controllers get `shutdown()`: they stop workers, end

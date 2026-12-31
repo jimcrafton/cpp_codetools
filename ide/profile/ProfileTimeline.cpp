@@ -57,7 +57,7 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         connect(onMouseDown, [this](newui::View&, const newui::Point& at, std::uint32_t buttons, std::uint32_t) {
-            tip_.hide();
+            tip_->hide();
             if (newui::RootView* root = rootView())
             {
                 root->setFocusedSubView(this);
@@ -80,7 +80,7 @@ namespace codetools
                 dragTo_ = at.x;
                 redraw();
             }
-            tip_.over(*this, at, tipAt(at));
+            tip_->over(*this, at, tipAt(at));
             return newui::SyncReturn::Handled;
         });
         connect(onMouseUp, [this](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
@@ -99,7 +99,7 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         connect(onMouseLeft, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
-            tip_.hide();
+            tip_->hide();
             return newui::SyncReturn::Ignored;
         });
         connect(onKeyDown, [this](newui::View&, std::uint32_t, int, int, std::uint32_t key) {
@@ -123,7 +123,7 @@ namespace codetools
 
     void ProfileTimeline::beforeDestruction()
     {
-        tip_.hide();
+        tip_->hide();
         newui::SubView::beforeDestruction();
     }
 

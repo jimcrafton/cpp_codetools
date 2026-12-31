@@ -2,6 +2,20 @@
 
 #include <profile/profile.h>
 
+#include <git/changes.h>
+
+#include <cstddef>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace git
+{
+    class Client;
+}
+
 namespace codetools
 {
     enum class SourceState
@@ -14,4 +28,31 @@ namespace codetools
 
     // Reads the file as it is on disk.
     SourceState sourceState(const profile::Profile::SourceFile& file);
+
+    // Where the text a profile's program was compiled from can still be, besides the file itself.
+    struct SourcePlaces
+    {
+        std::filesystem::path kept;           // the folder keepSources() filled; may be missing
+        std::shared_ptr<git::Client> git;     // null: no repository
+        std::string commit;                   // Profile::About::commit
+    };
+    // Its bytes as they were compiled, by the checksum the compiler took: from the disk, the kept copies, or the commit. Runs git and
+    // reads files: for a worker.
+    std::optional<std::string> compiledSource(const profile::Profile::SourceFile& file, const SourcePlaces& places);
+    // Copies the sources (not the system's) that are still as they were compiled and that the commit doesn't have, so that their lines can
+    // be found after the next edits. Without git, all of them. The folder is only made when there is one. How many it copied.
+    std::size_t keepSources(const profile::Profile& profile, const SourcePlaces& places);
+
+    // Where the lines of one text are in a later version of it. Lines are 1-based.
+    class LineMap
+    {
+    public:
+        LineMap() = default;   // nothing has changed
+        LineMap(const std::wstring& before, const std::wstring& after);
+        // nullopt: the line was changed or taken out.
+        std::optional<std::size_t> now(std::size_t line) const;
+
+    private:
+        std::vector<git::LineChange> changes_;   // from `after` back to `before`
+    };
 }

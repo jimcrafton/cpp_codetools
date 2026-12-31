@@ -499,7 +499,7 @@ namespace CodeToolsVsix
         newui::ScopedConnection hoverConnection_;
         newui::ScopedConnection leaveConnection_;
         newui::ScopedConnection undoKeyConnection_;
-        HoverTooltip rowTooltip_;   // a member row's problems
+        HoverTooltip* rowTooltip_ = nullptr;   // the view's: a member row's problems
         static constexpr float kTooltipOffset = 18.0f;   // below the pointer
         static constexpr float kInlineIndent = 16.0f;    // a tree level, for the in-place editor
         SymbolsOptions symbolsOptions_;

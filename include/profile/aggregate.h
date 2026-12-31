@@ -77,6 +77,16 @@ struct Totals {
 // nullopt: `cancelled` became true, because a newer selection wants an answer.
 std::optional<Totals> aggregate(const Profile& profile, const CallTree& tree, const Selection& selection, const std::atomic<bool>* cancelled = nullptr);
 
+// The samples of places in the code that are looked at together: a line, a loop, all instances of a template.
+struct GroupSamples {
+    std::size_t own = 0;     // in it
+    std::size_t total = 0;   // in it or in something it called; once per sample, recursion or not
+};
+// By group. `groupOf`: the group of each of Profile::frames, below `groups`, or kNone. Which frames count is the tree's: with
+// Options::inlined, code that was inlined counts where it was written, and for the call too in `total`. nullopt: as aggregate().
+std::optional<std::vector<GroupSamples>> samplesOf(const Profile& profile, const CallTree& tree, const Selection& selection, const std::vector<std::uint32_t>& groupOf,
+                                                   std::size_t groups, const std::atomic<bool>* cancelled = nullptr);
+
 // A function's callers, or what it called, by samples: those in which one called the other directly, each counted once.
 struct Relation {
     std::uint32_t function = 0;

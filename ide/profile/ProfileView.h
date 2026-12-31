@@ -161,7 +161,7 @@ namespace codetools
         newui::Label* timeRange_ = nullptr;
         newui::Button* allTime_ = nullptr;
         ProfileTimeline* timeline_ = nullptr;  // the scroll view's
-        ProfileTip tip_;      // for the lists
+        ProfileTip* tip_ = createOwned<ProfileTip>();      // for the lists
         std::array<std::pair<newui::ToolbarButton*, const char*>, 4> headings_{};   // by ProfileModel::Sort, with their texts
     };
 

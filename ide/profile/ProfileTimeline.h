@@ -63,6 +63,6 @@ namespace codetools
         std::optional<float> dragFrom_;
         float dragTo_ = 0.0f;
         float scrolled_ = 0.0f;
-        ProfileTip tip_;
+        ProfileTip* tip_ = createOwned<ProfileTip>();
     };
 }

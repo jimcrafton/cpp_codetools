@@ -11,11 +11,13 @@ namespace codetools
         constexpr const char* kExtension = ".ctprofile";
         constexpr const char* kStampShape = "0000-00-00 00-00-00 ";   // 0: a digit
 
-        bool ours(const std::filesystem::path& file)
+        constexpr const char* kSources = ".sources";
+
+        bool ours(const std::filesystem::path& file, const char* extension = kExtension)
         {
             const std::string name = file.filename().u8string();
             const std::string shape = kStampShape;
-            if (file.extension() != kExtension || name.size() <= shape.size())
+            if (file.extension() != extension || name.size() <= shape.size())
             {
                 return false;
             }
@@ -48,6 +50,12 @@ namespace codetools
         return file;
     }
 
+    std::filesystem::path ProfileStore::sourcesOf(const std::filesystem::path& file)
+    {
+        std::filesystem::path folder = file;
+        return folder.replace_extension(kSources);
+    }
+
     std::vector<std::filesystem::path> ProfileStore::files() const
     {
         std::vector<std::filesystem::path> found;
@@ -78,6 +86,11 @@ namespace codetools
             std::error_code gone;
             if (at->is_directory(gone) && at->path().filename().u8string().compare(0, prefix.size(), prefix) == 0 &&
                 std::filesystem::last_write_time(at->path(), gone) + std::chrono::hours(24) < std::filesystem::file_time_type::clock::now() && !gone)
+            {
+                left.push_back(at->path());
+            }
+            std::filesystem::path profile = at->path();
+            if (ours(at->path(), kSources) && at->is_directory(gone) && !std::filesystem::exists(profile.replace_extension(kExtension), gone) && !gone)
             {
                 left.push_back(at->path());
             }

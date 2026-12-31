@@ -498,6 +498,21 @@ TEST(CodetoolsProfileTabGui, ADraggedTimeRangeIsFollowedByEveryView) {
     EXPECT_TRUE(becomes([&]() { return labelText(app, "profilePicked"); }, "burn"));
     app.clickAt(itemOf("profileBands", "caller", "main").center());
     EXPECT_TRUE(becomes([&]() { return labelText(app, "profilePicked"); }, "main"));
+
+    // Its tooltip comes when the pointer rests, stays while it does, and goes with the tab though the pointer never leaves.
+    app.hoverAt(itemOf("profileFlame", "box", "burn").center());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.tooltipText().rfind("burn\n60.0%, 60 samples\n", 0) == 0; })) << app.tooltipText();
+    ::Sleep(1000);
+    EXPECT_NE(app.tooltipText(), "");
+    app.key('P', true);   // Go to File, all by keyboard
+    app.type(L"main.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.items("quickPickList").size() == 1; }));
+    app.key(VK_RETURN);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "main.cpp"; })) << selectedTab(app);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(3), [&]() { return app.tooltipText().empty(); })) << app.tooltipText();
+    app.key('W', true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "stored.ctprofile"; })) << selectedTab(app);
+
     app.doubleClickAt(itemOf("profileFlame", "box", "burn").center());
     EXPECT_TRUE(becomes([&]() { return selectedTab(app); }, "main.cpp"));
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.caret("cppEditorText").number("line") == 7; })) << app.caret("cppEditorText").raw();

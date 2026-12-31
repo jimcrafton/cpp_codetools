@@ -65,7 +65,7 @@ namespace codetools
         float scrolled_ = 0.0f;
         mutable std::vector<FlameBox> boxes_;
         mutable double boxesWidth_ = -1.0;   // that boxes_ are for; negative: none
-        ProfileTip tip_;
+        ProfileTip* tip_ = createOwned<ProfileTip>();
     };
 
     // Which color is which module. Base: newui::SubView. Owner: the view in the tab's loaded tree that it fills (addChild).

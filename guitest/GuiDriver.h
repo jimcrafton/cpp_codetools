@@ -228,7 +228,7 @@ public:
     bool agreesToShutdown(std::wstring& reason) const;
     // Tells it the shutdown was cancelled.
     void cancelShutdown() const;
-    // The text of the native tooltip the app is showing; "" when none is.
+    // The text of the tooltip the app is showing; "" when none is.
     std::string tooltipText() const;
     // Holds the key down for `repeats` key-down events (the first is the press, the rest auto-repeats), then
     // releases it. The events go out intervalMs apart, like a keyboard's auto-repeat; intervalMs <= 0 sends

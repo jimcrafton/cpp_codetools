@@ -256,11 +256,11 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         connect(picked_->onMouseMove, [this](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
-            tip_.over(*picked_, at, picked_->text());   // the label shows only its start when it is long
+            tip_->over(*picked_, at, picked_->text());   // the label shows only its start when it is long
             return newui::SyncReturn::Ignored;
         });
         connect(picked_->onMouseLeft, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
-            tip_.hide();
+            tip_->hide();
             return newui::SyncReturn::Ignored;
         });
         hookTips(functions_);
@@ -380,7 +380,7 @@ namespace codetools
             if (list.scrolled != offset.y)
             {
                 list.scrolled = offset.y;
-                tip_.hide();
+                tip_->hide();
             }
             return newui::SyncReturn::Ignored;
         });
@@ -394,15 +394,15 @@ namespace codetools
                 const std::string place = model_->placeText(function);
                 text = model_->nameOf(function) + "\n" + model_->moduleOf(function) + (place.empty() ? "" : ", " + place);
             }
-            tip_.over(*list.view, at, text);
+            tip_->over(*list.view, at, text);
             return newui::SyncReturn::Ignored;
         });
         connect(list.view->onMouseDown, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
-            tip_.hide();
+            tip_->hide();
             return newui::SyncReturn::Ignored;
         });
         connect(list.view->onMouseLeft, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
-            tip_.hide();
+            tip_->hide();
             return newui::SyncReturn::Ignored;
         });
     }
@@ -441,14 +441,14 @@ namespace codetools
 
     void ProfileView::beforeDestruction()
     {
-        tip_.hide();
+        tip_->hide();
         newui::RunLoop::current().cancelPosts(this);
         newui::SubView::beforeDestruction();
     }
 
     void ProfileView::openSource(std::uint32_t function)
     {
-        tip_.hide();
+        tip_->hide();
         const ProfilePlace place = model_->placeOf(function);
         if (place.known())
         {

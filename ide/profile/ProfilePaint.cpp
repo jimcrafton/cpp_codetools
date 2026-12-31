@@ -77,38 +77,41 @@ namespace codetools
 {
     namespace
     {
-        constexpr long kTipBelow = 20;   // the pointer
+        constexpr float kTipBelow = 20.0f;   // the pointer
     }
 
     void ProfileTip::over(const newui::SubView& view, const newui::Point& at, const std::string& text)
     {
-        const newui::RootView* root = view.rootView();
         const newui::Point screen = view.localToScreen(at);
-        const POINT now{ static_cast<LONG>(screen.x), static_cast<LONG>(screen.y) };
-        if (now.x == at_.x && now.y == at_.y)
+        if (screen.x == at_.x && screen.y == at_.y)
         {
             return;   // Windows says so again when windows change, after a click for one
         }
-        at_ = now;
-        text_ = root != nullptr ? text : std::string();
+        at_ = screen;
+        text_ = view.rootView() != nullptr ? text : std::string();
         if (text_.empty())
         {
             hide();
             return;
         }
-        window_ = newui::win32::toHWND(root->windowHandle());
-        if (tip_.visible())
+        view_ = &view;
+        if (tip_->visible())
         {
-            tip_.show(window_, at_.x, at_.y + kTipBelow, newui::utf8ToWide(text_));
+            show();
             return;
         }
         hide();   // it hasn't rested: from the start
         timer_ = newui::RunLoop::current().postDelayed(this, kRest, [this]() { return tick(); });
     }
 
+    void ProfileTip::show()
+    {
+        tip_->show(*view_, newui::Point(at_.x, at_.y + kTipBelow), text_);
+    }
+
     void ProfileTip::hide()
     {
-        tip_.hide();
+        tip_->hide();
         if (timer_ != newui::RunLoop::kInvalidTimerHandle && newui::RunLoop::current())
         {
             newui::RunLoop::current().cancelDelayed(timer_);
@@ -116,21 +119,32 @@ namespace codetools
         timer_ = newui::RunLoop::kInvalidTimerHandle;
     }
 
+    void ProfileTip::beforeDestruction()
+    {
+        hide();
+        newui::Controller::beforeDestruction();
+    }
+
     bool ProfileTip::pointerIsThere() const
     {
+        const newui::RootView* root = view_->rootView();
+        const HWND window = root != nullptr ? newui::win32::toHWND(root->windowHandle()) : nullptr;
         POINT pointer{};
-        return ::IsWindowVisible(window_) && ::GetCursorPos(&pointer) && ::WindowFromPoint(pointer) == window_;
+        return ::IsWindowVisible(window) && ::GetCursorPos(&pointer) && ::WindowFromPoint(pointer) == window;
     }
 
     bool ProfileTip::tick()
     {
         if (!pointerIsThere())
         {
-            tip_.hide();
+            tip_->hide();
             timer_ = newui::RunLoop::kInvalidTimerHandle;   // ends with this return
-            return false;
+            return true;
         }
-        tip_.show(window_, at_.x, at_.y + kTipBelow, newui::utf8ToWide(text_));
-        return true;
+        if (!tip_->visible())
+        {
+            show();
+        }
+        return false;
     }
 }

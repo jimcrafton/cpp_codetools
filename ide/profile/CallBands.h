@@ -50,6 +50,6 @@ namespace codetools
         ProfileModel* model_;   // null once it is gone
         std::optional<std::uint32_t> shown_;   // the picked function that current_ is for
         std::optional<Place> current_;         // for the keys
-        ProfileTip tip_;
+        ProfileTip* tip_ = createOwned<ProfileTip>();
     };
 }

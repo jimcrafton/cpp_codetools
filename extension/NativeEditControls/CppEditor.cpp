@@ -390,6 +390,7 @@ namespace CodeToolsVsix
         textControl_ = textControl;
         // First, so an open list takes Enter, Tab and the arrows before the editor's own typing keys.
         completion_ = textControl->createOwned<CompletionController>(*textControl);
+        problemTooltip_ = textControl->createOwned<HoverTooltip>();
         mouseMoveConnection_ = textControl->onMouseMove.add(this, &CppEditor::handleMouseMove);
         typingKeyConnection_ = textControl->onKeyDownFirst.add(this, &CppEditor::handleTypingKey);
         charTypedConnection_ = textControl->onCharTyped.add(this, &CppEditor::handleCharTyped);
@@ -898,6 +899,7 @@ namespace CodeToolsVsix
         }
         if (textControl_ != nullptr)
         {
+            problemTooltip_->hide();   // the text control may stay
             textControl_->onKeyDownFirst.remove(typingKeyConnection_);
             textControl_->onCharTyped.remove(charTypedConnection_);
             textControl_->caret().onPositionChanged.remove(caretConnection_);
@@ -1450,7 +1452,7 @@ namespace CodeToolsVsix
         }
         if (offset != hoverOffset_)
         {
-            problemTooltip_.hide();
+            problemTooltip_->hide();
             restartHoverTimer(offset, screen);
         }
         return newui::SyncReturn::Ignored;
@@ -1640,7 +1642,7 @@ namespace CodeToolsVsix
 
     void CppEditor::showTooltip(const newui::Point& screen, const std::string& text)
     {
-        problemTooltip_.show(windowHandle(), long(screen.x), long(screen.y), utf8ToWide(text));
+        problemTooltip_->show(*textControl_, screen, text);
         newui::RunLoop& loop = newui::RunLoop::current();
         if (tooltipWatch_ != newui::RunLoop::kInvalidTimerHandle || !loop)
         {
@@ -1648,12 +1650,16 @@ namespace CodeToolsVsix
         }
         // No mouse-leave comes when the pointer goes to another window (a tab, a dialog): watch for it.
         tooltipWatch_ = loop.postDelayed(this, kTooltipWatch, [this]() {
-            if (problemTooltip_.visible() && pointerIsOver())
+            const bool shown = problemTooltip_->visible();
+            if (shown && pointerIsOver())
             {
                 return false;   // again
             }
             tooltipWatch_ = newui::RunLoop::kInvalidTimerHandle;
-            hideHover();
+            if (shown)
+            {
+                hideHover();   // not when it is hidden already: the pointer may be resting on the next name
+            }
             return true;
         });
     }
@@ -1667,7 +1673,7 @@ namespace CodeToolsVsix
     void CppEditor::hideHover()
     {
         stopHoverTimer();
-        problemTooltip_.hide();
+        problemTooltip_->hide();
     }
 
     newui::SyncReturn CppEditor::handleMouseDown(newui::View& /*sender*/, const newui::Point& point, std::uint32_t buttons, std::uint32_t keys)

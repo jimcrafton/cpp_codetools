@@ -42,13 +42,13 @@ namespace codetools
             if (scrolled_ != offset.y)
             {
                 scrolled_ = offset.y;
-                tip_.hide();
+                tip_->hide();
                 redraw();
             }
             return newui::SyncReturn::Handled;
         });
         connect(onMouseDown, [this](newui::View&, const newui::Point& at, std::uint32_t buttons, std::uint32_t) {
-            tip_.hide();
+            tip_->hide();
             if (newui::RootView* root = rootView())
             {
                 root->setFocusedSubView(this);
@@ -71,15 +71,15 @@ namespace codetools
         });
         connect(onMouseMove, [this](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
             const std::optional<std::size_t> box = boxAt(at);
-            tip_.over(*this, at, box ? tipOf(boxes()[*box]) : std::string());
+            tip_->over(*this, at, box ? tipOf(boxes()[*box]) : std::string());
             return newui::SyncReturn::Handled;
         });
         connect(onMouseLeft, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
-            tip_.hide();
+            tip_->hide();
             return newui::SyncReturn::Ignored;
         });
         connect(onKeyDown, [this](newui::View&, std::uint32_t, int, int, std::uint32_t key) {
-            tip_.hide();
+            tip_->hide();
             return handleKey(key) ? newui::SyncReturn::Handled : newui::SyncReturn::Ignored;
         });
         connect(onGotFocus, [this](newui::View&) {
@@ -95,7 +95,7 @@ namespace codetools
 
     void FlameCanvas::beforeDestruction()
     {
-        tip_.hide();
+        tip_->hide();
         newui::SubView::beforeDestruction();
     }
 
@@ -306,7 +306,7 @@ namespace codetools
 
     void FlameCanvas::open()
     {
-        tip_.hide();
+        tip_->hide();
         const std::optional<std::size_t> at = currentBox();
         if (at && boxes()[*at].node != Profile::kNone)
         {

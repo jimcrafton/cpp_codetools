@@ -206,7 +206,8 @@ namespace codetools
         };
         add("--preset", job.preset);
         add("--note", job.note);
-        add("--commit", job.git ? git::headOf(*job.git) : std::string());
+        const std::string commit = job.git ? git::headOf(*job.git) : std::string();
+        add("--commit", commit);
         Lines lines;
         if (step(args, lines) != 0)
         {
@@ -215,6 +216,14 @@ namespace codetools
         }
         result.file = job.file;
         result.notes = std::move(lines);
+        try
+        {
+            keepSources(profile::loadProfile(job.file), { ProfileStore::sourcesOf(job.file), job.git, commit });
+        }
+        catch (const std::exception&)
+        {
+            // Nothing is lost but where lines are after an edit; a file that can't be read says so when it is opened.
+        }
     }
 
     int ProfileRecorder::step(const std::vector<std::string>& args, Lines& lines, std::chrono::milliseconds most)

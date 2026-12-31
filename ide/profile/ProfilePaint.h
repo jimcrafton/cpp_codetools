@@ -31,29 +31,28 @@ namespace codetools::profilepaint
 namespace codetools
 {
     // The tooltip of a profile's lists and pictures. It comes when the pointer has rested, below it, and goes by itself when the pointer is
-    // elsewhere, its tab is hidden or something else lies over it: nothing tells a view that, and the tip would take the clicks of what is
-    // under it. A plain value in the view that uses it; no component.
-    class ProfileTip
+    // elsewhere, its tab is hidden or something else lies over it: nothing tells a view that.
+    // A newui::Controller, owned by the view that uses it (createOwned).
+    class ProfileTip : public newui::Controller
     {
     public:
         static constexpr std::chrono::milliseconds kRest{ 400 };
-
-        ProfileTip() = default;
-        ProfileTip(const ProfileTip&) = delete;
-        ProfileTip& operator=(const ProfileTip&) = delete;
-        ~ProfileTip() { hide(); }
 
         // The pointer moved to `at` in `view`, where that is to be said; empty: nothing.
         void over(const newui::SubView& view, const newui::Point& at, const std::string& text);
         void hide();   // until the pointer moves
 
+    protected:
+        void beforeDestruction() override;
+
     private:
         bool pointerIsThere() const;
-        bool tick();   // true: again
+        bool tick();   // true: the timer ends
+        void show();
 
-        CodeToolsVsix::HoverTooltip tip_;
-        HWND window_ = nullptr;
-        POINT at_{ -1, -1 };   // on the screen
+        CodeToolsVsix::HoverTooltip* tip_ = createOwned<CodeToolsVsix::HoverTooltip>();
+        const newui::SubView* view_ = nullptr;   // the last one over() got: our owner, or a part of it
+        newui::Point at_{ -1.0f, -1.0f };   // on the screen
         std::string text_;
         newui::RunLoop::TimerHandle timer_ = newui::RunLoop::kInvalidTimerHandle;
     };

@@ -344,7 +344,7 @@ namespace CodeToolsVsix
         newui::TreeView* treeView_ = nullptr;
         newui::UndoStack* undoStack_ = nullptr;
         bool draggingDivider_ = false;
-        HoverTooltip chipTooltip_;
+        HoverTooltip* chipTooltip_ = createOwned<HoverTooltip>();
 
         std::unique_ptr<PropertyEditor> liveEditor_;
         newui::SubView* liveEditorView_ = nullptr;
