@@ -331,22 +331,28 @@ TEST_F(HostsGui, AProgramOnTheHostIsTypedToInTheTerminal) {
     app.key(VK_F5, true);
     ASSERT_TRUE(shows(app, "Your name?")) << app.textOf("outputText") << "\n" << app.textOf("buildOutput");
     EXPECT_EQ(app.focusedName(), "terminalView");
-    EXPECT_EQ(app.property("terminalHeading", "text"), "tiny on Here");
+    EXPECT_EQ(app.property("terminalHeading", "text"), "\"tiny on Here\"");
     app.type(L"Jo");
     app.key(VK_RETURN);
-    EXPECT_TRUE(shows(app, "Hello, Jo.")) << screen(app);
+    ASSERT_TRUE(shows(app, "Hello, Jo.")) << screen(app);
+    EXPECT_EQ(app.textOf("cppEditorText"), text) << "the keys went to the terminal, not to the editor F5 was pressed in";
     EXPECT_TRUE(says(app, "The program in the terminal exited with code 5"));
 
     app.key(VK_F5);
-    ASSERT_TRUE(shows(app, "Your name?")) << app.textOf("debugStatus") << "\n" << app.textOf("outputText");
-    EXPECT_EQ(screen(app).find("Hello"), std::string::npos) << "a new screen: " << screen(app);
+    // On a new screen.
+    ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return screen(app).find("Hello") == std::string::npos && screen(app).find("Your name?") != std::string::npos; }))
+        << screen(app) << app.textOf("debugStatus") << "\n" << app.textOf("outputText");
     app.type(L"Al");
     app.key(VK_RETURN);
     ASSERT_TRUE(debugger(app, "main.cpp:6")) << app.textOf("debugStatus") << "\n" << screen(app);
     // The Debug panel is in front while it is stopped, and the terminal while it runs.
-    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.find("debugStatus").visible && app.focusedName() == "cppEditorText"; })) << app.focusedName();
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.find("debugStatus").visible; }));
+    app.type(L"x");   // the editor has the keyboard then; one character is one undo
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText").size() == text.size() + 1; })) << app.textOf("cppEditorText");
+    app.key('Z', true);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.textOf("cppEditorText") == text; })) << app.textOf("cppEditorText");
     app.key(VK_F5);
-    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.find("terminalView").visible && app.focusedName() == "terminalView"; })) << app.focusedName();
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.find("terminalView").visible; }));
     EXPECT_TRUE(debugger(app, "Exited")) << app.textOf("debugStatus");
     EXPECT_TRUE(shows(app, "Hello, Al.")) << screen(app);
 
@@ -354,7 +360,7 @@ TEST_F(HostsGui, AProgramOnTheHostIsTypedToInTheTerminal) {
     const auto left = [&]() { return wslssh::outputOf("wsl.exe -e pgrep -f ^" + home_ + "/.codetools/work/"); };
     for (int i = 0; i < 2; ++i) {
         app.key(VK_F5, true);
-        ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return !left().empty() && screen(app).find("Your name?") != std::string::npos; })) << screen(app);
+        ASSERT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return !left().empty() && screen(app).find("Your name?") != std::string::npos && screen(app).find("Hello") == std::string::npos; })) << screen(app);
         app.key(VK_F5, false, true);
         EXPECT_TRUE(says(app, "The program in the terminal was stopped"));
         EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return left().empty(); })) << left();

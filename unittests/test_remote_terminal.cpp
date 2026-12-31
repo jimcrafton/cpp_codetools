@@ -67,6 +67,28 @@ TEST_F(RemoteTerminal, ALongPasteArrivesWhole) {
     EXPECT_NE(screen.text.find(remote::Sha256::of(text)), std::string::npos) << screen.text;
 }
 
+// As keys are: a message for each character.
+TEST_F(RemoteTerminal, SingleCharactersArriveAsTheyAreAndInOrder) {
+    std::string all;
+    for (char c = 33; c < 127; ++c) {
+        all += c;
+    }
+    Screen screen(host_->agent);
+    ASSERT_TRUE(screen.terminal->start(shell("stty -echo; echo ready; for i in 1 2 3 4 5; do IFS= read -r line; echo \"[$line]\"; done"), error_)) << error_;
+    ASSERT_TRUE(screen.has("ready"));
+    for (int i = 0; i < 5; ++i) {
+        for (const char c : all + "Jo\r") {
+            screen.terminal->type(std::string(1, c));
+        }
+    }
+    EXPECT_EQ(screen.end().value_or(-1), 0);
+    std::string wanted;
+    for (int i = 0; i < 5; ++i) {
+        wanted += "[" + all + "Jo]\r\n";
+    }
+    EXPECT_NE(screen.text.find(wanted), std::string::npos) << screen.text;
+}
+
 TEST_F(RemoteTerminal, WhatCanNotStartSaysWhyOnTheScreen) {
     Screen screen(host_->agent);
     HostProcessOptions options = shell("");

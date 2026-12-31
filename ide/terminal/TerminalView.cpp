@@ -648,7 +648,7 @@ namespace codetools
     {
         if (newui::RootView* root = rootView())
         {
-            root->setFocusedSubView(this);
+            root->takeKeyboard(this);   // from an editor too, which has a window of its own
         }
     }
 

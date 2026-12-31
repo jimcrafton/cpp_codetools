@@ -244,7 +244,9 @@ namespace codetools
         const newui::DockLayout& layout = context_->docks->layout();
         const newui::PanelInfo* ours = layout.find("terminal");
         const newui::PanelInfo* other = layout.find(id);
-        const bool keyboard = userIsInTerminal() && &panel_->current() == program_;
+        // The panel's window remembers its focused view while an editor's window has the keyboard.
+        const newui::RootView* root = panel_->rootView();
+        const bool keyboard = userIsInTerminal() && &panel_->current() == program_ && root != nullptr && ::GetFocus() == newui::win32::toHWND(root->windowHandle());
         if (ours != nullptr && other != nullptr && !ours->floating && !other->floating && ours->side == other->side && layout.selected(ours->side) == "terminal")
         {
             inFront_ = id;
@@ -484,8 +486,7 @@ namespace codetools
         if (text != nullptr && text->textControl() != nullptr && text->textControl()->rootView() != nullptr)
         {
             newui::RootView* root = text->textControl()->rootView();
-            root->setFocusedSubView(text->textControl());
-            ::SetFocus(newui::win32::toHWND(root->windowHandle()));
+            root->takeKeyboard(text->textControl());
             return true;
         }
         return false;
