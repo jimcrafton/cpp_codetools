@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ProfileModel.h"
+#include "ProfilePaint.h"
 
 #include <NativeEditor.h>
 
@@ -23,12 +24,18 @@ namespace newui
     class Button;
     class Label;
     class ListView;
+    class SegmentedControl;
+    class SubView;
     class ToolbarButton;
     class TreeView;
 }
 
 namespace codetools
 {
+    class CallBands;
+    class FlameCanvas;
+    class ProfileTimeline;
+
     // A function in one of the tab's lists: numbers, its name, where it is.
     struct ProfileRow
     {
@@ -81,8 +88,8 @@ namespace codetools
         std::vector<std::unique_ptr<ProfileListItem>> pool_;   // painted with, then handed back
     };
 
-    // A .ctprofile (profileview.newui): what was recorded, the functions its time went to, its call tree, and who called the picked function
-    // and what that called. Base: newui::SubView. Owner: its editor's root view.
+    // A .ctprofile (profileview.newui): what was recorded, its threads over time, the functions the time went to, the call tree as rows or as
+    // a flame graph, and who called the picked function and what that called, as bands or as lists. Base: newui::SubView. Owner: its editor's root view.
     class ProfileView : public newui::SubView
     {
     public:
@@ -107,14 +114,25 @@ namespace codetools
             newui::ListView* view = nullptr;
             ProfileListController* controller = nullptr;   // the view's
             ProfileRowsModel* rows = nullptr;              // the same
+            float scrolled = 0.0f;
         };
 
         template <typename T>
         T* need(const char* name);
         List makeList(const char* name, std::vector<float> numberWidths, float placeShare);
+        void hookTips(List& list);
         void hookRelations(List& list);
+        void addPictures();
+        // What a segment of a control shows; the views are in the loaded child.
+        struct Choice
+        {
+            newui::SubView* view = nullptr;
+            newui::SubView* legend = nullptr;   // may be null
+        };
+        void hookChoice(const char* control, std::array<Choice, 2> choices);
         void refresh();
         void showState();
+        void showTimeline();
         void showFunctions();
         void showTree();
         void showDetails();
@@ -140,6 +158,10 @@ namespace codetools
         newui::Label* numbers_ = nullptr;
         newui::Label* place_ = nullptr;
         newui::TreeView* tree_ = nullptr;
+        newui::Label* timeRange_ = nullptr;
+        newui::Button* allTime_ = nullptr;
+        ProfileTimeline* timeline_ = nullptr;  // the scroll view's
+        ProfileTip tip_;      // for the lists
         std::array<std::pair<newui::ToolbarButton*, const char*>, 4> headings_{};   // by ProfileModel::Sort, with their texts
     };
 

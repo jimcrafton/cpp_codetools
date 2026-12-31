@@ -59,11 +59,20 @@ namespace codetools
         bool hideSystem() const { return hideSystem_; }
         void setSelection(profile::Selection selection);
         const profile::Selection& selection() const { return selection_; }
+        bool timeSelected() const;
+        void selectTime(std::uint64_t fromNs, std::uint64_t toNs);   // toNs not included
+        void selectAllTime();
+        // Each thread's samples in equal parts of the whole time, busiest first; whatever is selected. At most kLaneParts, and long enough
+        // for a few samples each: else a short recording has gaps between them.
+        static constexpr std::size_t kLaneParts = 1000;
+        static constexpr std::size_t kSamplesInPart = 4;
+        const std::vector<profile::Lane>& lanes() const { return lanes_; }
 
         // The functions, sorted, that have the search text in their name, module or file.
         const std::vector<profile::FunctionRow>& rows() const { return rows_; }
         std::size_t rowsId() const { return rowsId_; }
         void setSearch(const std::string& text);
+        bool found(std::uint32_t function) const;   // by the search text; everything is without one
         // The same column again turns the order around.
         void sortBy(Sort column);
         Sort sort() const { return sort_; }
@@ -80,6 +89,17 @@ namespace codetools
         // The linker made functions with the same code one, so the name may be another's: "or one of 5 others with the same code".
         std::string twinsText(std::uint32_t function) const;
         std::string moduleOf(std::uint32_t function) const;
+        // Modules have a color each while there are some: those with source of yours first, then by their time in all of the recording, so
+        // that a selection changes no color. kColors: one of the others.
+        static constexpr std::size_t kColors = 3;
+        std::size_t colorOf(std::uint32_t function) const;
+        // The modules of the functions that have samples, by color; kColors is "other modules".
+        struct Colored
+        {
+            std::size_t color = 0;
+            std::string module;
+        };
+        std::vector<Colored> legend() const;
         // Its hottest line, or the first one that is known.
         ProfilePlace placeOf(std::uint32_t function) const;
         std::string placeText(std::uint32_t function) const;   // "main.cpp:12"
@@ -96,12 +116,14 @@ namespace codetools
         {
             std::shared_ptr<const profile::Profile> profile;
             std::shared_ptr<const ProfileNumbers> numbers;   // null: cancelled
+            std::vector<profile::Lane> lanes;                // of a profile that was read
             bool hidden = false;                             // system code, in the numbers
             std::string error;
         };
 
         void run(std::filesystem::path file);   // reads it first unless it is empty
         void accept(const Answer& answer);
+        void colorModules();
         void fillRows();
         void relate();
 
@@ -117,7 +139,10 @@ namespace codetools
         std::vector<ProfilePlace> places_;   // the first known one of each function
         std::size_t numbersId_ = 0;
         std::vector<std::size_t> rowIds_;    // of each function in totals.functions; kNone's last
+        std::vector<profile::Lane> lanes_;
+        std::vector<std::size_t> colors_;    // of each module
         std::string search_;                 // lower case
+        std::vector<bool> found_;            // as rowIds_
         Sort sort_ = Sort::Own;
         bool descending_ = true;
         std::vector<profile::FunctionRow> rows_;

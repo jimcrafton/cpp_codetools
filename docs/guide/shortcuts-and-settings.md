@@ -60,6 +60,15 @@
 | Next, previous change in the file | Alt+F5, Shift+Alt+F5 |
 | Next, previous change in a diff, or conflict | F7, Shift+F7 |
 
+**Profiles**
+
+| Command | Keys |
+|---|---|
+| All of the time again | Escape |
+| Flame graph: caller, hottest call, neighbors | Up, Down, Left and Right |
+| Flame graph: zoom in, back, all the way out | Space, Backspace, Home |
+| Open the source | Enter |
+
 In the Terminal, Ctrl with a letter goes to the shell instead. Keys for [class diagrams](explorer-and-diagrams.md#class-diagrams) and
 [the Designer](designer.md) are on their own pages.
 

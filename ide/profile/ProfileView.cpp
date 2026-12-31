@@ -1,5 +1,9 @@
 #include "ProfileView.h"
 
+#include "CallBands.h"
+#include "FlameCanvas.h"
+#include "ProfileTimeline.h"
+
 #include <newui/bundle.h>
 #include <newui/controls.h>
 #include <newui/fontmanager.h>
@@ -7,6 +11,7 @@
 #include <newui/layout.h>
 #include <newui/rootview.h>
 #include <newui/runloop.h>
+#include <newui/segmentedcontrol.h>
 #include <newui/uicolormanager.h>
 #include <newui/utils.h>
 
@@ -184,6 +189,10 @@ namespace codetools
         tree_->setController(new CallTreeController());   // both adopted
         tree_->setModel(treeModel_);
 
+        timeRange_ = need<newui::Label>("profileTimeRange");
+        allTime_ = need<newui::Button>("profileAllTime");
+        addPictures();
+
         connect(model_->onChanged, [this](newui::Model&) {
             refresh();
             return newui::SyncReturn::Ignored;
@@ -246,6 +255,17 @@ namespace codetools
             openSelected();
             return newui::SyncReturn::Handled;
         });
+        connect(picked_->onMouseMove, [this](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
+            tip_.over(*picked_, at, picked_->text());   // the label shows only its start when it is long
+            return newui::SyncReturn::Ignored;
+        });
+        connect(picked_->onMouseLeft, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+            tip_.hide();
+            return newui::SyncReturn::Ignored;
+        });
+        hookTips(functions_);
+        hookTips(callers_);
+        hookTips(callees_);
         hookRelations(callers_);
         hookRelations(callees_);
 
@@ -279,6 +299,112 @@ namespace codetools
             return newui::SyncReturn::Handled;
         });
         refresh();
+    }
+
+    void ProfileView::addPictures()
+    {
+        timeline_ = new ProfileTimeline(*model_);
+        need<newui::ScrollView>("profileTimelineScroll")->addChild(timeline_);
+        auto* flame = new FlameCanvas(*model_);
+        need<newui::ScrollView>("profileFlameScroll")->addChild(flame);
+        auto* legend = new ProfileLegend(*model_);
+        legend->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+        need<newui::SubView>("profileLegendPlace")->addChild(legend);
+        auto* bands = new CallBands(*model_);
+        bands->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+        need<newui::SubView>("profileBandsPlace")->addChild(bands);
+
+        connect(allTime_->onClick, [this](newui::Control&) {
+            model_->selectAllTime();
+            return newui::SyncReturn::Handled;
+        });
+        connect(timeline_->onEscape, [this](ProfileTimeline&) {
+            model_->selectAllTime();
+            return newui::SyncReturn::Handled;
+        });
+        connect(flame->onEscape, [this](FlameCanvas&) {
+            model_->selectAllTime();
+            return newui::SyncReturn::Handled;
+        });
+        connect(bands->onEscape, [this](CallBands&) {
+            model_->selectAllTime();
+            return newui::SyncReturn::Handled;
+        });
+        for (newui::SubView* list : { static_cast<newui::SubView*>(functions_.view), static_cast<newui::SubView*>(tree_),
+                                      static_cast<newui::SubView*>(callers_.view), static_cast<newui::SubView*>(callees_.view) })
+        {
+            connect(list->onKeyDown, [this](newui::View&, std::uint32_t, int, int, std::uint32_t key) {
+                if (key != newui::vkEscape)
+                {
+                    return newui::SyncReturn::Ignored;
+                }
+                model_->selectAllTime();
+                return newui::SyncReturn::Handled;
+            });
+        }
+        connect(flame->onOpenSource, [this](FlameCanvas&, std::uint32_t function) {
+            openSource(function);
+            return newui::SyncReturn::Handled;
+        });
+        hookChoice("profileCallsAs", { { { need<newui::SubView>("profileTreeScroll"), nullptr }, { need<newui::SubView>("profileFlameScroll"), legend } } });
+        hookChoice("profileCallersAs", { { { need<newui::SubView>("profileBandsPlace"), nullptr }, { need<newui::SubView>("profileLists"), nullptr } } });
+    }
+
+    void ProfileView::hookChoice(const char* control, std::array<Choice, 2> choices)
+    {
+        auto* chosen = need<newui::SegmentedControl>(control);
+        const auto show = [chosen, choices]() {
+            for (std::size_t i = 0; i < choices.size(); ++i)
+            {
+                choices[i].view->setVisible(chosen->selectedIndex() == i);
+                if (choices[i].legend != nullptr)
+                {
+                    choices[i].legend->setVisible(chosen->selectedIndex() == i);
+                }
+            }
+            if (auto* around = dynamic_cast<newui::SubView*>(choices[0].view->parent()))
+            {
+                around->updateLayout();
+            }
+        };
+        connect(chosen->onSelectionChanged, [show](newui::SegmentedControl&) {
+            show();
+            return newui::SyncReturn::Handled;
+        });
+        show();
+    }
+
+    void ProfileView::hookTips(List& list)
+    {
+        connect(list.view->onScrollOffsetChanged, [this, &list](newui::View&, const newui::Point& offset) {
+            if (list.scrolled != offset.y)
+            {
+                list.scrolled = offset.y;
+                tip_.hide();
+            }
+            return newui::SyncReturn::Ignored;
+        });
+        connect(list.view->onMouseMove, [this, &list](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
+            const float y = at.y + list.scrolled;
+            const std::size_t row = y < 0.0f ? list.rows->rows().size() : static_cast<std::size_t>(y / list.controller->resolvedItemHeight());
+            std::string text;
+            if (row < list.rows->rows().size())
+            {
+                const std::uint32_t function = list.rows->rows()[row].function;
+                const std::string place = model_->placeText(function);
+                text = model_->nameOf(function) + "\n" + model_->moduleOf(function) + (place.empty() ? "" : ", " + place);
+            }
+            tip_.over(*list.view, at, text);
+            return newui::SyncReturn::Ignored;
+        });
+        connect(list.view->onMouseDown, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+            tip_.hide();
+            return newui::SyncReturn::Ignored;
+        });
+        connect(list.view->onMouseLeft, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+            tip_.hide();
+            return newui::SyncReturn::Ignored;
+        });
     }
 
     void ProfileView::hookRelations(List& list)
@@ -315,12 +441,14 @@ namespace codetools
 
     void ProfileView::beforeDestruction()
     {
+        tip_.hide();
         newui::RunLoop::current().cancelPosts(this);
         newui::SubView::beforeDestruction();
     }
 
     void ProfileView::openSource(std::uint32_t function)
     {
+        tip_.hide();
         const ProfilePlace place = model_->placeOf(function);
         if (place.known())
         {
@@ -355,6 +483,7 @@ namespace codetools
         const bool ready = model_->state() == ProfileModel::State::Ready;
         need<newui::SubView>("profileHeader")->setVisible(ready);
         need<newui::SubView>("profileBody")->setVisible(ready);
+        showTimeline();
         message_->setVisible(!ready);
         message_->setText(model_->state() == ProfileModel::State::Failed ? "This profile can't be opened: " + model_->error() : "Reading the profile...");
         summary_->setText(model_->summary());
@@ -368,6 +497,18 @@ namespace codetools
             headings_[i].first->setText(headings_[i].second + std::string(!sorted ? "" : model_->descending() ? " \xE2\x86\x93" : " \xE2\x86\x91"));
         }
         need<newui::SubView>("profileContent")->updateLayout();
+    }
+
+    void ProfileView::showTimeline()
+    {
+        constexpr float kHeader = 26.0f;
+        auto* box = need<newui::SubView>("profileTimelineBox");
+        box->setVisible(model_->state() == ProfileModel::State::Ready && !model_->lanes().empty());
+        box->setDesiredSize(newui::Size(0.0f, kHeader + timeline_->wantedHeight()));
+        const std::string range = timeline_->rangeText();
+        timeRange_->setText(range.empty() ? "Threads, busiest first. Drag to look at a part of the time." : "Only " + range);
+        allTime_->setVisible(model_->timeSelected());
+        need<newui::SubView>("profileTimelineHeader")->updateLayout();
     }
 
     void ProfileView::showFunctions()
@@ -458,7 +599,7 @@ namespace codetools
                 item.detail += row.place;
                 item.muted = row.faint;
                 item.selected = selected == i;
-                item.bounds = newui::Rect(origin.x, origin.y + height * static_cast<float>(i), width, height);
+                item.bounds = newui::Rect(origin.x, origin.y + height * static_cast<float>(i) - list->scrolled, width, height);
                 out.push_back(std::move(item));
             }
         }

@@ -1,4 +1,5 @@
-// A tab with a CPU profile (ide/profile/ProfileView): the functions its time went to, its call tree, and the picked function beside them.
+// A tab with a CPU profile (ide/profile/ProfileView): its threads over time, the functions its time went to, its call tree or flame graph,
+// and the picked function beside them. ProfileView puts the pictures in: profileTimeline, profileFlame, profileLegend and profileBands.
 // The headings are as wide as the columns ProfileListController draws.
 {
   meta: { author: "", date: "2026-12-30", copyright: "", version: "0.1.0" },
@@ -57,6 +58,48 @@
       text: "",
       style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Center", wordWrap: true },
       layoutParams: { type: "FlexLayoutParams", weight: 1 }
+    },
+    {
+      type: "SubView",
+      visible: true,
+      name: "profileTimelineBox",
+      layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+      desiredSize: { type: "Size", width: 0, height: 72 },
+      desiredSizeOverride: true,
+      childViews: [
+        {
+          type: "SubView",
+          visible: true,
+          name: "profileTimelineHeader",
+          layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 1 },
+          desiredSize: { type: "Size", width: 0, height: 26 },
+          desiredSizeOverride: true,
+          childViews: [
+            {
+              type: "Label",
+              name: "profileTimeRange",
+              text: "",
+              style: { type: "LabelStyle", text: "", textRole: "MutedText", textAlignment: "Left" },
+              layoutParams: { type: "FlexLayoutParams", weight: 1 },
+              desiredSize: { type: "Size", width: 0, height: 22 },
+              desiredSizeOverride: true
+            },
+            {
+              type: "Button",
+              name: "profileAllTime",
+              text: "Clear",
+              desiredSize: { type: "Size", width: 64, height: 24 },
+              desiredSizeOverride: true
+            }
+          ]
+        },
+        {
+          type: "ScrollView",
+          visible: true,
+          name: "profileTimelineScroll",
+          layoutParams: { type: "FlexLayoutParams", weight: 1 }
+        }
+      ]
     },
     {
       type: "Splitter",
@@ -133,12 +176,32 @@
               layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
               childViews: [
                 {
-                  type: "Label",
-                  name: "profileTreeTitle",
-                  text: "Call tree: open along the hottest path",
-                  style: { type: "LabelStyle", text: "Call tree: open along the hottest path", textRole: "MutedText", textAlignment: "Left" },
-                  desiredSize: { type: "Size", width: 0, height: 24 },
-                  desiredSizeOverride: true
+                  type: "SubView",
+                  visible: true,
+                  name: "profileCallsHeader",
+                  layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 1 },
+                  desiredSize: { type: "Size", width: 0, height: 28 },
+                  desiredSizeOverride: true,
+                  childViews: [
+                    {
+                      type: "SegmentedControl",
+                      visible: true,
+                      name: "profileCallsAs",
+                      desiredSize: { type: "Size", width: 162, height: 24 },
+                      desiredSizeOverride: true,
+                      segments: ["Call Tree", "Flame Graph"],
+                      selectedIndex: 0
+                    },
+                    {
+                      type: "SubView",
+                      visible: true,
+                      name: "profileLegendPlace",
+                      layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+                      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                      desiredSize: { type: "Size", width: 0, height: 22 },
+                      desiredSizeOverride: true
+                    }
+                  ]
                 },
                 {
                   type: "ScrollView",
@@ -148,6 +211,12 @@
                   childViews: [
                     { type: "TreeView", visible: true, name: "profileTree" }
                   ]
+                },
+                {
+                  type: "ScrollView",
+                  visible: true,
+                  name: "profileFlameScroll",
+                  layoutParams: { type: "FlexLayoutParams", weight: 1 }
                 }
               ]
             }
@@ -201,37 +270,62 @@
               ]
             },
             {
-              type: "Label",
-              name: "profileCallersTitle",
-              text: "Called by",
-              style: { type: "LabelStyle", text: "Called by", textRole: "WindowText", textAlignment: "Left" },
-              desiredSize: { type: "Size", width: 0, height: 22 },
-              desiredSizeOverride: true
+              type: "SegmentedControl",
+              visible: true,
+              name: "profileCallersAs",
+              desiredSize: { type: "Size", width: 0, height: 24 },
+              desiredSizeOverride: true,
+              segments: ["Bands", "Lists"],
+              selectedIndex: 0
             },
             {
-              type: "ScrollView",
+              type: "SubView",
               visible: true,
-              name: "profileCallersScroll",
+              name: "profileBandsPlace",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+              layoutParams: { type: "FlexLayoutParams", weight: 1 }
+            },
+            {
+              type: "SubView",
+              visible: true,
+              name: "profileLists",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch", spacing: 4 },
               layoutParams: { type: "FlexLayoutParams", weight: 1 },
               childViews: [
-                { type: "ListView", visible: true, name: "profileCallers" }
-              ]
-            },
-            {
-              type: "Label",
-              name: "profileCalleesTitle",
-              text: "Calls",
-              style: { type: "LabelStyle", text: "Calls", textRole: "WindowText", textAlignment: "Left" },
-              desiredSize: { type: "Size", width: 0, height: 22 },
-              desiredSizeOverride: true
-            },
-            {
-              type: "ScrollView",
-              visible: true,
-              name: "profileCalleesScroll",
-              layoutParams: { type: "FlexLayoutParams", weight: 2 },
-              childViews: [
-                { type: "ListView", visible: true, name: "profileCallees" }
+                {
+                  type: "Label",
+                  name: "profileCallersTitle",
+                  text: "Called by",
+                  style: { type: "LabelStyle", text: "Called by", textRole: "WindowText", textAlignment: "Left" },
+                  desiredSize: { type: "Size", width: 0, height: 22 },
+                  desiredSizeOverride: true
+                },
+                {
+                  type: "ScrollView",
+                  visible: true,
+                  name: "profileCallersScroll",
+                  layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                  childViews: [
+                    { type: "ListView", visible: true, name: "profileCallers" }
+                  ]
+                },
+                {
+                  type: "Label",
+                  name: "profileCalleesTitle",
+                  text: "Calls",
+                  style: { type: "LabelStyle", text: "Calls", textRole: "WindowText", textAlignment: "Left" },
+                  desiredSize: { type: "Size", width: 0, height: 22 },
+                  desiredSizeOverride: true
+                },
+                {
+                  type: "ScrollView",
+                  visible: true,
+                  name: "profileCalleesScroll",
+                  layoutParams: { type: "FlexLayoutParams", weight: 2 },
+                  childViews: [
+                    { type: "ListView", visible: true, name: "profileCallees" }
+                  ]
+                }
               ]
             }
           ]

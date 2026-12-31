@@ -61,6 +61,11 @@ child window with its own `RootView`:
 | `ClassDiagramEditor` | `.ctdiagram` |
 | `ProfileEditor` (`ide/profile/`) | `.ctprofile` |
 
+`ProfileView` is what a profile's tab holds. `ProfileModel` has the profile, the selected time and the picked function, and every part shows it: the
+lists and the tree, and three views that draw themselves, `ProfileTimeline`, `FlameCanvas` and `CallBands`. Where those put things is worked out in
+`ProfileLayout`, which draws nothing, so tests check it. The timeline and the flame graph answer `onQueryContentSize`, so their `ScrollView` keeps them as
+large as its visible part and they draw only the rows in it.
+
 Diff, history and merge views are tabs too. A *hidden buffer* is an editor without a tab: an edit that touches many closed files
 keeps the extra ones there, unsaved, until the user saves or reviews them.
 

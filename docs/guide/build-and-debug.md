@@ -73,10 +73,15 @@ after five minutes (**Performance > Longest profile** in the options). After Sto
 
 A few seconds later the profile opens as a tab. Programs yours starts are not in it.
 
+- **The timeline** has a lane for each thread, the busiest first; higher is busier. Drag across it to look at that part of the time only: everything
+  below follows. Escape or **Clear** goes back to all of it.
 - **The functions**, by the time they took: **Own** is time in the function itself, **Total** includes what it called, **Samples** says how often it was
   seen (four times a millisecond while it runs). Click a heading to sort. Rows with fewer than 10 samples are faint: too few to say much.
-- **The call tree** under them is open along the path that took the most time.
-- **The function you pick** is at the right, with who called it and what it called. Click one of those to go to it.
+- **The call tree** under them is open along the path that took the most time. **Flame Graph** shows the same as a picture: each box is a function,
+  under the one that called it, and as wide as its share of the time. The order from left to right is by time spent, not by when it ran. Click a box to
+  zoom in, Backspace goes back. Colors tell modules apart.
+- **The function you pick** is at the right, with who called it and where its time went: as **Bands**, or all of them as **Lists**. Click one to go to it.
+- **Rest the pointer** on a function, a box or a band for its full name and numbers.
 - **Double-click** a function, or press Enter, to open its hottest line. The status bar says so when the file has changed since the recording.
 - **Hide System Code** is on at first: time in Windows and the C++ libraries counts for the function of yours that called them. Time that no function of
   yours caused is the row `(no caller of yours)`.

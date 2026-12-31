@@ -284,7 +284,7 @@ TEST(CodetoolsProfileGui, AProductIsProfiledUntilStopProfilingAndUntilItsEnd) {
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.items("quickPickList").size() == 2; }));
     app.key(VK_DOWN);
     app.key(VK_RETURN);
-    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == first; })) << selectedTab(app);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == first; })) << selectedTab(app) << ", not " << first << ", focus " << app.ask("{\"cmd\":\"focused\"}").raw();
     EXPECT_EQ(project.kept(".diagsession").size(), 1u);
     ASSERT_TRUE(app.closeWindow());
 }
@@ -351,6 +351,8 @@ TEST(CodetoolsProfileTabGui, AStoredProfileIsSortedSearchedAndGoesToTheSource) {
         }
         throw std::runtime_error("no row " + name);
     };
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.resizeWindow(1600, 1000); return true; })) << "no window";   // room for all of the tab
+    app.waitIdle();
     app.clickSegment("explorerModes", 0);   // Files
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "stored.ctprofile"); return true; }));
     app.doubleClickRow("explorerTree", "stored.ctprofile");
@@ -365,6 +367,7 @@ TEST(CodetoolsProfileTabGui, AStoredProfileIsSortedSearchedAndGoesToTheSource) {
     picture(app, "profileRoot", "profile_tab.bmp");
 
     // Its callers and what they call; then the tree.
+    app.clickSegment("profileCallersAs", 1);   // Lists
     app.clickAt(rowOf("caller", "main").center());
     ASSERT_TRUE(becomes("callee", "burn, other"));
     EXPECT_EQ(labelText(app, "profilePicked"), "main");
@@ -397,8 +400,11 @@ TEST(CodetoolsProfileTabGui, AStoredProfileIsSortedSearchedAndGoesToTheSource) {
     app.doubleClickRow("explorerTree", "stored.ctprofile");
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "stored.ctprofile"; }));
     app.clickAt(rowOf("function", "other").center());
+    const std::string before = "picked " + labelText(app, "profilePicked") + ", focus " + app.ask("{\"cmd\":\"focused\"}").raw();
     app.key(VK_RETURN);
-    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "other.cpp"; })) << selectedTab(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "other.cpp"; }))
+        << selectedTab(app) << "; before Enter: " << before << "; now: picked " << labelText(app, "profilePicked") << ", focus "
+        << app.ask("{\"cmd\":\"focused\"}").raw() << ", status " << labelText(app, "statusMessage");
     EXPECT_NE(labelText(app, "statusMessage").find("other.cpp has changed since the recording"), std::string::npos) << labelText(app, "statusMessage");
     app.doubleClickRow("explorerTree", "stored.ctprofile");
     ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "stored.ctprofile"; }));
@@ -412,6 +418,89 @@ TEST(CodetoolsProfileTabGui, AStoredProfileIsSortedSearchedAndGoesToTheSource) {
     app.doubleClickRow("explorerTree", "damaged.ctprofile");
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return labelText(app, "profileMessage").find("This profile can't be opened: ") == 0; }));
     EXPECT_FALSE(app.find("profileBody").visible);
+    ASSERT_TRUE(app.closeWindow());
+}
+
+// The pictures: a part of the time dragged on the timeline is what every view shows, and the flame graph zooms.
+TEST(CodetoolsProfileTabGui, ADraggedTimeRangeIsFollowedByEveryView) {
+    ProfileProject project;
+    storeProfile(project);   // burn until 60 ms, other until 95 ms, then away
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    const auto itemsOf = [&](const char* view, const char* kind) {
+        std::vector<guitest::DrawnItem> found;
+        for (guitest::DrawnItem& item : app.items(view)) {
+            if (item.kind == kind) {
+                found.push_back(std::move(item));
+            }
+        }
+        return found;
+    };
+    const auto itemOf = [&](const char* view, const char* kind, const std::string& text) {
+        for (const guitest::DrawnItem& item : itemsOf(view, kind)) {
+            if (item.text == text) {
+                return item;
+            }
+        }
+        throw std::runtime_error("no " + text + " in " + view);
+    };
+    const auto becomes = [&](const std::function<std::string()>& what, const std::string& expected) {
+        const bool found = waitFor(std::chrono::seconds(10), [&]() { return what() == expected; });
+        EXPECT_EQ(what(), expected);
+        return found;
+    };
+    const auto functions = [&]() { return namesOf(shownRows(app, "function")); };
+    const auto boxes = [&]() { return namesOf(itemsOf("profileFlame", "box")); };
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.resizeWindow(1600, 1000); return true; })) << "no window";   // room for all of the tab
+    app.waitIdle();
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "stored.ctprofile"); return true; }));
+    app.doubleClickRow("explorerTree", "stored.ctprofile");
+    ASSERT_TRUE(becomes(functions, "burn, other, away, main"));
+    app.clickSegment("profileCallsAs", 1);   // Flame Graph
+    ASSERT_TRUE(becomes(boxes, "main, burn, other, away"));
+    EXPECT_FALSE(app.find("profileTreeScroll").visible);
+    EXPECT_FALSE(app.find("profileAllTime").visible);
+    picture(app, "profileRoot", "profile_flame.bmp");
+
+    // From 70% to the end: only other, and away.
+    const std::vector<guitest::DrawnItem> lanes = itemsOf("profileTimeline", "lane");
+    ASSERT_EQ(lanes.size(), 1u);
+    const POINT middle = lanes[0].center();
+    const LONG half = static_cast<LONG>(lanes[0].w / 2);
+    app.drag(POINT{ middle.x + half * 4 / 10, middle.y }, POINT{ middle.x + half + 20, middle.y });
+    ASSERT_TRUE(becomes(functions, "other, away, main"));
+    ASSERT_TRUE(becomes(boxes, "main, other, away"));
+    EXPECT_NE(labelText(app, "profileSummary").find(" of 100 samples"), std::string::npos) << labelText(app, "profileSummary");
+    EXPECT_EQ(labelText(app, "profileTimeRange").find("Only "), 0u) << labelText(app, "profileTimeRange");
+    EXPECT_EQ(labelText(app, "profilePicked"), "other") << "burn has no time there";
+    EXPECT_EQ(namesOf(itemsOf("profileBands", "callee")), "away, its own code");
+    EXPECT_EQ(namesOf(itemsOf("profileBands", "caller")), "main");
+    EXPECT_NE(app.tree("profileTree").rowTexts().front().find("100.0%  main"), std::string::npos);
+    EXPECT_EQ(app.tree("profileTree").rowTexts().size(), 3u);
+    picture(app, "profileRoot", "profile_range.bmp");
+    app.key(VK_ESCAPE);
+    ASSERT_TRUE(becomes(functions, "burn, other, away, main"));
+    app.drag(POINT{ middle.x - half + 5, middle.y }, POINT{ middle.x - half / 2, middle.y });
+    ASSERT_TRUE(becomes(functions, "burn, main"));
+    app.click("profileAllTime");
+    ASSERT_TRUE(becomes(functions, "burn, other, away, main"));
+
+    // Zoomed by a click, and by keys.
+    app.clickAt(itemOf("profileFlame", "box", "other").center());
+    ASSERT_TRUE(becomes(boxes, "main, other, away"));
+    EXPECT_EQ(labelText(app, "profilePicked"), "other");
+    app.key(VK_DOWN);
+    EXPECT_TRUE(becomes([&]() { return labelText(app, "profilePicked"); }, "away"));
+    app.key(VK_UP);
+    app.key(VK_BACK);
+    ASSERT_TRUE(becomes(boxes, "main, burn, other, away"));
+    app.key(VK_LEFT);
+    EXPECT_TRUE(becomes([&]() { return labelText(app, "profilePicked"); }, "burn"));
+    app.clickAt(itemOf("profileBands", "caller", "main").center());
+    EXPECT_TRUE(becomes([&]() { return labelText(app, "profilePicked"); }, "main"));
+    app.doubleClickAt(itemOf("profileFlame", "box", "burn").center());
+    EXPECT_TRUE(becomes([&]() { return selectedTab(app); }, "main.cpp"));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.caret("cppEditorText").number("line") == 7; })) << app.caret("cppEditorText").raw();
     ASSERT_TRUE(app.closeWindow());
 }
 

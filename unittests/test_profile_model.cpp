@@ -150,6 +150,38 @@ TEST_F(ProfileFileTest, EveryPartFollowsTheSelection) {
     EXPECT_TRUE(tree->hottestPath().empty());
 }
 
+TEST_F(ProfileFileTest, APartOfTheTimeAndTheColorsOfTheModules) {
+    ProfileModel* model = owner_.make<ProfileModel>(false);
+    model->load(file_);
+    ASSERT_EQ(model->lanes().size(), 2u);
+    EXPECT_EQ(model->lanes()[0].samples, 8u) << "the busiest first";
+    EXPECT_EQ(model->lanes()[0].counts.size(), 3u) << "4 samples each, not 1000 parts";
+    EXPECT_EQ(model->colorOf(0), 0u) << "yours first, though ntdll.dll has more samples";
+    EXPECT_EQ(model->colorOf(4), 1u);
+    EXPECT_EQ(model->colorOf(Profile::kNone), ProfileModel::kColors);
+    ASSERT_EQ(model->legend().size(), 1u) << "system code is hidden";
+    EXPECT_EQ(model->legend()[0].module, "tiny.exe");
+    model->setHideSystem(false);
+    ASSERT_EQ(model->legend().size(), 2u);
+    EXPECT_EQ(model->legend()[1].module, "ntdll.dll");
+    model->setHideSystem(true);
+
+    EXPECT_FALSE(model->timeSelected());
+    model->selectTime(6000000, 8000000);   // the samples at 6 and 7 ms
+    EXPECT_TRUE(model->timeSelected());
+    EXPECT_EQ(model->numbers()->totals.samples, 2u);
+    EXPECT_EQ(model->placeText(1), "main.cpp:25");
+    EXPECT_EQ(model->lanes()[0].samples, 8u) << "the lanes show all of the time";
+    model->selectAllTime();
+    EXPECT_FALSE(model->timeSelected());
+    EXPECT_EQ(model->numbers()->totals.samples, 10u);
+
+    EXPECT_TRUE(model->found(2));
+    model->setSearch("work");
+    EXPECT_FALSE(model->found(2));
+    EXPECT_TRUE(model->found(1));
+}
+
 TEST_F(ProfileFileTest, ADamagedOrMissingFileEndsInAMessage) {
     ProfileModel* model = owner_.make<ProfileModel>(false);
     model->load(folder_ / "none.ctprofile");

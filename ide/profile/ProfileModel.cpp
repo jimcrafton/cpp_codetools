@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <limits>
+#include <numeric>
 #include <tuple>
 #include <utility>
 
@@ -100,6 +102,27 @@ namespace codetools
         run(loading_);
     }
 
+    bool ProfileModel::timeSelected() const
+    {
+        return selection_.fromNs != 0 || selection_.toNs != std::numeric_limits<std::uint64_t>::max();
+    }
+
+    void ProfileModel::selectTime(std::uint64_t fromNs, std::uint64_t toNs)
+    {
+        profile::Selection wanted = selection_;
+        wanted.fromNs = fromNs;
+        wanted.toNs = toNs;
+        setSelection(std::move(wanted));
+    }
+
+    void ProfileModel::selectAllTime()
+    {
+        if (timeSelected())
+        {
+            selectTime(0, std::numeric_limits<std::uint64_t>::max());
+        }
+    }
+
     void ProfileModel::run(std::filesystem::path file)
     {
         if (cancel_)
@@ -127,6 +150,8 @@ namespace codetools
                 if (!file.empty() && !*cancelled)
                 {
                     answer.profile = std::make_shared<const Profile>(profile::loadProfile(file));
+                    const std::uint64_t fit = profile::lengthOf(*answer.profile) / (kSamplesInPart * (answer.profile->sampleNs + 1)) + 1;
+                    answer.lanes = profile::lanesOf(*answer.profile, fit < kLaneParts ? static_cast<std::size_t>(fit) : kLaneParts);
                 }
                 if (!*cancelled)
                 {
@@ -173,6 +198,8 @@ namespace codetools
         if (profile_ != answer.profile)
         {
             profile_ = answer.profile;
+            lanes_ = answer.lanes;
+            colorModules();
             picked_.reset();
             places_.assign(profile_->functions.size(), {});
             for (const Profile::Frame& frame : profile_->frames)
@@ -204,6 +231,58 @@ namespace codetools
         onChanged(*this);
     }
 
+    void ProfileModel::colorModules()
+    {
+        std::vector<std::pair<bool, std::size_t>> weights(profile_->modules.size(), { false, 0 });   // has source of yours; samples
+        for (const Profile::Frame& frame : profile_->frames)
+        {
+            if (frame.file != Profile::kNone && !profile::isSystemSource(profile_->files[frame.file].path))
+            {
+                weights[profile_->functions[frame.function].module].first = true;
+            }
+        }
+        for (const Profile::Sample& sample : profile_->samples)
+        {
+            ++weights[profile_->functions[profile_->frames[profile_->nodes[sample.node].frame].function].module].second;
+        }
+        std::vector<std::size_t> order(weights.size());
+        std::iota(order.begin(), order.end(), std::size_t{ 0 });
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return weights[b] < weights[a]; });
+        colors_.assign(order.size(), kColors);
+        for (std::size_t i = 0; i < order.size() && i < kColors; ++i)
+        {
+            colors_[order[i]] = i;
+        }
+    }
+
+    std::size_t ProfileModel::colorOf(std::uint32_t function) const
+    {
+        return function == Profile::kNone || !profile_ ? kColors : colors_[profile_->functions[function].module];
+    }
+
+    std::vector<ProfileModel::Colored> ProfileModel::legend() const
+    {
+        std::vector<Colored> made;
+        if (!numbers_)
+        {
+            return made;
+        }
+        std::vector<std::string> names(kColors + 1);
+        for (const FunctionRow& row : numbers_->totals.functions)
+        {
+            const std::size_t color = colorOf(row.function);
+            names[color] = color == kColors ? "other modules" : moduleOf(row.function);
+        }
+        for (std::size_t i = 0; i < names.size(); ++i)
+        {
+            if (!names[i].empty())
+            {
+                made.push_back({ i, names[i] });
+            }
+        }
+        return made;
+    }
+
     void ProfileModel::setSearch(const std::string& text)
     {
         const std::string lower = newui::toLowerCase(text);
@@ -231,6 +310,7 @@ namespace codetools
         {
             return;
         }
+        found_.assign(rowIds_.size(), false);
         struct Keyed
         {
             FunctionRow row;
@@ -244,6 +324,7 @@ namespace codetools
             if (search_.empty() || name.find(search_) != std::string::npos || place.find(search_) != std::string::npos ||
                 newui::toLowerCase(moduleOf(row.function)).find(search_) != std::string::npos)
             {
+                found_[row.function == Profile::kNone ? found_.size() - 1 : row.function] = true;
                 found.push_back({ row, sort_ == Sort::Name ? name : sort_ == Sort::Place ? place : std::string() });
             }
         }
@@ -282,6 +363,12 @@ namespace codetools
             callers_ = profile::callersOf(*numbers_->tree, numbers_->totals, *picked_);
             callees_ = profile::calleesOf(*numbers_->tree, numbers_->totals, *picked_);
         }
+    }
+
+    bool ProfileModel::found(std::uint32_t function) const
+    {
+        const std::size_t at = function == Profile::kNone && !found_.empty() ? found_.size() - 1 : function;
+        return at < found_.size() && found_[at];
     }
 
     const FunctionRow* ProfileModel::rowOf(std::uint32_t function) const
