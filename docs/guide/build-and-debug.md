@@ -74,7 +74,15 @@ after five minutes (**Performance > Longest profile** in the options). After Sto
 A few seconds later the Program tab of Output lists the 20 functions that took the most time. **Own** is time in the function itself, **Total**
 includes what it called. Programs it starts are not in the profile.
 
-Profile an optimized build with debug information. A Debug build spends its time in other places, and without a PDB there are no function names.
+A profile needs an optimized build with debug information: a Debug build spends its time in other places, and without a PDB there are no
+function names. If the selected CMake preset isn't like that, codetools asks first:
+
+- **Add Profiling Preset** adds one that inherits the selected preset, but is Release with symbols and has a build folder of its own. It goes into
+  `CMakeUserPresets.json`, your own presets, which you usually don't commit. If the project has a preset that fits, the button is
+  **Use That Preset**. Either way it becomes the selected preset, and its first build is a full one.
+- **Record Anyway** records this build. The profile says above its results what to be careful about.
+
+In a bob folder nothing is asked; the profile says so when it was built with `-O0` or has no PDB.
 
 Each profile is kept as a `.ctprofile` file with the folder's private state, in
 `%LOCALAPPDATA%\codetools\workspaces\<folder>\profiles\`; Output's IDE tab gives its full name. The newest 20 stay; rename one to keep it

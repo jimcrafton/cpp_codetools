@@ -408,6 +408,9 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
   `RunController::profile()` starts the program suspended, `onProgramSuspended` says so, `resumeProgram()` lets it go; `onProgramStarted` comes then, so the Performance panel starts with the program.
 - **The collector's session** has a GUID, not a number, and `update /lifetimeProcess:<the IDE>`: it ends and removes its files a few seconds after the IDE is gone, however that went. The same option on `start` does nothing.
 - **The collector exits with 0 whatever happens** and its messages are translated. Only an answer about a session it has contains `{id}`; that is what is checked.
+- **The build (PF-1, part 3):** `ProfilingBuild` and `ProfileBuildDialog`. Asked for a Debug build, one without a build type (from the File API model when there is one, else the preset), or a program already built without a PDB (from the path in its debug entry). A preset that fits is offered before a new one is made: here, `ninja-profile`.
+- **The preset** takes the inherited release flags and adds `/Zi` and `/DEBUG /OPT:REF /OPT:ICF`; gcc and clang get RelWithDebInfo. For a folder without preset files the built-in Release is used, since a user file would hide the built-in ones.
+- **Not known before the first build:** whether a Release build that was never made will have a PDB. It is built without a question; the profile then says so, and the next time asks.
 - **Not done:** exported names for system DLLs (a module without a PDB is one row), and Microsoft's symbol server.
 
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.

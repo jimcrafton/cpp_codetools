@@ -38,7 +38,8 @@ without UI. A program run without the debugger is a `build::Process` whose outpu
 Debug > Profile is Ctrl+F5 with a program that waits before its first instruction. `RunController` says so (`onProgramSuspended`),
 `ProfileController` starts a `ProfileRecorder`, and the program is resumed once Visual Studio's collector is attached. The recorder runs each
 step as a child process on a thread of its own, and `codetools_profile` turns the recording into a `.ctprofile` that `ProfileStore` keeps. The
-collector's session is tied to the IDE's process, so it ends by itself when the IDE closes or crashes.
+collector's session is tied to the IDE's process, so it ends by itself when the IDE closes or crashes. `ProfilingBuild` (no UI) says whether the build
+is worth profiling and writes the profiling preset; it checks the result by loading the presets again and puts the file back if they don't work.
 
 Run on Host builds the same way, then hands the program to `HostWorkController`: `remote::readProgram` checks it against the host, `remote::push`
 sends it to a folder of its own, and `remote::HostProcess` runs it with its output in the same tab. The agent keeps a list of what it was sent

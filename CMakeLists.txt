@@ -1064,9 +1064,11 @@ add_executable(codetools
     ide/Askpass.cpp
     ide/remote/HostsController.cpp
     ide/remote/HostWorkController.cpp
+    ide/profile/ProfileBuildDialog.cpp
     ide/profile/ProfileController.cpp
     ide/profile/ProfileRecorder.cpp
     ide/profile/ProfileStore.cpp
+    ide/profile/ProfilingBuild.cpp
     ide/profile/ProgramUsageController.cpp
     ide/profile/ProgramUsageModel.cpp
     ide/profile/ProgramUsagePanel.cpp

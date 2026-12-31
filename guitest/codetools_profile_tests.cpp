@@ -58,7 +58,7 @@ public:
         fs::remove_all(root_, ignored);
     }
     fs::path project() const { return root_ / "project"; }
-    fs::path exe() const { return project() / "out" / "ninja-debug" / "tiny.exe"; }
+    fs::path exe(const char* preset = "ninja-debug") const { return project() / "out" / preset / "tiny.exe"; }
     void write(const std::string& name, const std::string& text) const { std::ofstream(project() / name, std::ios::binary) << text; }
     std::vector<std::string> arguments() const {
         return { project().string(), "--session", (root_ / "session.json5").string(), "--settings", (root_ / "settings.json5").string(),
@@ -109,6 +109,15 @@ fs::path collector() {
     return build::findVisualStudio() / "Team Tools" / "DiagnosticsHub" / "Collector" / "VSDiagnostics.exe";
 }
 
+// The project's preset is a Debug one, so Profile asks first.
+bool answer(guitest::App& app, const std::string& button) {
+    if (!waitFor(std::chrono::seconds(20), [&]() { return app.find(button).visible; })) {
+        return false;
+    }
+    app.click(button);
+    return true;
+}
+
 std::string run(const std::vector<std::string>& args) {
     build::ProcessOptions options;
     options.args = args;
@@ -147,13 +156,21 @@ TEST(CodetoolsProfileGui, AProductIsProfiledUntilStopProfilingAndUntilItsEnd) {
     }));
     const guitest::TreeRowInfo at = app.findRow("explorerTree", row);
     app.chooseContextMenuItem(POINT{ static_cast<LONG>(at.x + 80), static_cast<LONG>(at.y + at.h / 2) }, "Profile");
-    ASSERT_TRUE(programSays(app, "mode load")) << texts(app);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("profileProblem").visible; }));
+    EXPECT_NE(app.property("profileProblem", "text").find("isn't optimized"), std::string::npos) << app.property("profileProblem", "text");
+    const fs::path picture = fs::temp_directory_path() / "profile_question.bmp";
+    app.ask("{\"cmd\":\"screenshot\",\"name\":\"profileFooter\",\"path\":\"" + picture.generic_string() + "\"}");
+    std::printf("picture: %s\n", picture.string().c_str());
+    ASSERT_TRUE(answer(app, "profilePreset"));   // Add Profiling Preset
+    ASSERT_TRUE(programSays(app, "mode load")) << texts(app) << app.textOf("buildOutput");
+    EXPECT_TRUE(fs::exists(project.project() / "CMakeUserPresets.json"));
     ::Sleep(2000);
     app.chooseMenuItem("menuBar", "Debug", "Stop Profiling");
     ASSERT_TRUE(programSays(app, "where tiny.exe spent its CPU time", kProfileTime)) << texts(app);
     ASSERT_TRUE(programSays(app, "tiny.exe!burn", std::chrono::seconds(5))) << texts(app);
     const std::string shown = app.textOf("programText");
-    EXPECT_FALSE(::DeleteFileW(project.exe().c_str())) << "it goes on running";
+    EXPECT_EQ(shown.find("Note: "), std::string::npos) << shown;
+    EXPECT_FALSE(::DeleteFileW(project.exe("ninja-debug-profile").c_str())) << "it goes on running";
     ASSERT_EQ(project.kept(".ctprofile").size(), 1u);
     ASSERT_EQ(project.kept(".diagsession").size(), 1u);
     EXPECT_TRUE(project.kept("").empty()) << "the work folder is gone";
@@ -172,7 +189,7 @@ TEST(CodetoolsProfileGui, AProductIsProfiledUntilStopProfilingAndUntilItsEnd) {
     app.key(VK_F5, false, true);   // Shift+F5
     ASSERT_TRUE(programSays(app, "tiny.exe stopped", std::chrono::seconds(10))) << texts(app);
 
-    // From the menu, ended with Shift+F5: that makes the profile too.
+    // From the menu, ended with Shift+F5: that makes the profile too. The new preset is the selected one, so nothing is asked.
     app.chooseMenuItem("menuBar", "Debug", "Profile");
     ASSERT_TRUE(waitFor(kBuildTime, [&]() {
         const std::string text = app.textOf("programText");
@@ -194,17 +211,24 @@ TEST(CodetoolsProfileGui, AProgramThatEndsAtOnceAndClosingWhileRecording) {
     project.write("mode.txt", "quick");
     guitest::App app(CODETOOLS_EXE, project.arguments());
     app.chooseMenuItem("menuBar", "Debug", "Profile");
+    ASSERT_TRUE(answer(app, "profileCancel"));
+    ::Sleep(1000);
+    EXPECT_FALSE(fs::exists(project.exe())) << "nothing is built or started";
+    app.chooseMenuItem("menuBar", "Debug", "Profile");
+    ASSERT_TRUE(answer(app, "profileAnyway"));
     ASSERT_TRUE(programSays(app, "exited with code 0")) << texts(app);
+    EXPECT_FALSE(fs::exists(project.project() / "CMakeUserPresets.json"));
     // It may be over before a sample is taken.
     ASSERT_TRUE(waitFor(kProfileTime, [&]() {
         const std::string text = app.textOf("programText");
         return text.find("spent its CPU time") != std::string::npos || text.find("== not profiled: ") != std::string::npos;
     })) << texts(app);
-    std::printf("%s\n", app.textOf("programText").c_str());
+    EXPECT_NE(app.textOf("programText").find("Note: this build isn't optimized"), std::string::npos) << texts(app);
     const std::size_t before = project.kept(".ctprofile").size();
 
     project.write("mode.txt", "load");
     app.chooseMenuItem("menuBar", "Debug", "Profile");
+    ASSERT_TRUE(answer(app, "profileAnyway"));
     ASSERT_TRUE(programSays(app, "mode load")) << texts(app);
     ::Sleep(1000);
     const std::vector<fs::path> work = project.kept("");

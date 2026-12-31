@@ -119,6 +119,11 @@ namespace codetools
         return debugger_->active() || program_.running() || pending_.has_value() || hostWork_->busy();
     }
 
+    bool RunController::startsLaunchChoice() const
+    {
+        return alwaysLaunchChoice_ || build_->session().choices().empty();
+    }
+
     void RunController::begin(Mode mode, const std::string& product)
     {
         if (program_.running())
@@ -143,7 +148,7 @@ namespace codetools
             say((product.empty() ? std::string("the program") : product) + " was not started: something is being debugged already (Shift+F5 stops it)");
             return;
         }
-        if (product.empty() && (alwaysLaunchChoice_ || session.choices().empty()))
+        if (product.empty() && startsLaunchChoice())
         {
             beginLaunchChoice(mode);
             return;

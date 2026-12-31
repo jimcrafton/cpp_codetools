@@ -56,6 +56,10 @@ namespace codetools
         void profile(const std::string& product) { begin(Mode::Profile, product); }
         newui::Delegate<RunController, const std::filesystem::path&, unsigned long> onProgramSuspended;
         bool resumeProgram();   // false: none waits
+        // Something runs, or waits for its build: nothing else is started.
+        bool busy() const;
+        // Without a target named, what starts is the "Start Debugging..." dialog's last program, not one that is built.
+        bool startsLaunchChoice() const;
         void endSuspended();
         // It ended, or is about to be ended because this goes: once for each start, also of one that never ran, and before the next one.
         // Main thread.
@@ -105,7 +109,6 @@ namespace codetools
         void runUefi(Mode mode, const std::string& target);
         bool bobFolder() const;
         void dropStart(const char* why);
-        bool busy() const;
         void warnWithoutSymbols(const std::filesystem::path& exe);
         void editSettings(const std::string& product);
         void say(const std::string& text);   // status bar and Output

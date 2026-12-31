@@ -38,6 +38,7 @@ public:
         job.raw = folder.path() / "kept" / "latest.diagsession";
         job.symbols = folder.path();
         job.preset = "ninja-release";
+        job.note = "a note";
         job.limit = 60s;
     }
     void start() {
@@ -131,6 +132,7 @@ TEST(ProfileRecorder, RecordsUntilFinishedThenMakesTheFile) {
     EXPECT_TRUE(has(calls[1], "|/lifetimeProcess:" + std::to_string(::GetCurrentProcessId()))) << calls[1];
     EXPECT_TRUE(has(calls[3], "latest.diagsession|--pid|4242|")) << calls[3];
     EXPECT_TRUE(has(calls[3], "|--preset|ninja-release")) << calls[3];
+    EXPECT_TRUE(has(calls[3], "|--note|a note")) << calls[3];
     EXPECT_FALSE(has(calls[3], "--commit")) << calls[3];
     EXPECT_EQ(test.result.error, "");
     EXPECT_EQ(test.result.file, test.job.file);
@@ -302,6 +304,9 @@ TEST(ProfileRecorder, ARealRecordingOfASuspendedProgram) {
     for (const std::string& line : lines) {
         raw += line + "\n";
     }
+    const std::string note = "Note: a note\n";   // kept in the file only
+    ASSERT_TRUE(has(table, note)) << table;
+    table.erase(table.find(note), note.size());
     EXPECT_EQ(table, raw);
 }
 

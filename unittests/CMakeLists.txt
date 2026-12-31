@@ -201,6 +201,7 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_quick_pick.cpp ../ide/QuickPickModel.cpp
     test_references_model.cpp ../ide/ReferencesModel.cpp ../extension/NativeEditControls/SymbolQueries.cpp
     test_profile_recorder.cpp ../ide/profile/ProfileRecorder.cpp ../ide/profile/ProfileStore.cpp
+    test_profiling_build.cpp ../ide/profile/ProfilingBuild.cpp ../src/dbg/codeview.cpp
     test_program_usage_model.cpp ../ide/profile/ProgramUsageModel.cpp ../ide/profile/UsageText.cpp
     test_file_search.cpp ../ide/FileSearch.cpp
     test_diff_text.cpp ../ide/git/DiffText.cpp ../ide/git/Declarations.cpp

@@ -38,6 +38,7 @@ namespace codetools
             std::filesystem::path raw;         // where the raw recording is kept, over the last one
             std::filesystem::path symbols;     // the folder to look for PDBs in first
             std::string preset;                // kept in the file
+            std::string note;                  // the same: what to know when reading it
             std::shared_ptr<git::Client> git;  // tells the commit; null: not known
             std::chrono::milliseconds limit{ 0 };
         };

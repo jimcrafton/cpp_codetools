@@ -37,6 +37,11 @@ namespace codetools
 
         // `product`: that target; "" for the selected one.
         void start(const std::string& product);
+        // Asks first when the build would mislead. False: the user doesn't want it. `product` becomes the target's name when it is known.
+        bool checkBuild(std::string& product);
+        // Selects the preset `use` names, or adds one. False, said why, when it can't.
+        bool switchPreset(const std::string& use);
+        bool optimized() const;   // the selected build; true too when nothing is known
         void record(const std::filesystem::path& program, unsigned long pid);   // which waits to be resumed
         void recording();
         void programEnded();
@@ -51,6 +56,7 @@ namespace codetools
         GitController* git_ = nullptr;
         std::filesystem::path collector_;   // VSDiagnostics.exe, once found
         std::string program_;               // its file name
+        bool built_ = false;                // it is one of the open folder's targets
         Stage stage_ = Stage::Idle;
         ProfileStore store_;                // the folder's that was open at the start
         ProfileRecorder recorder_;          // its thread posts here

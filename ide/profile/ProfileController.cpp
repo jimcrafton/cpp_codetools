@@ -4,14 +4,22 @@
 #include "../CommandsController.h"
 #include "../ExplorerController.h"
 #include "../OutputController.h"
+#include "../DocumentsController.h"
 #include "../RunController.h"
+#include "../RunTarget.h"
 #include "../WorkspaceController.h"
 #include "../git/GitController.h"
+#include "ProfileBuildDialog.h"
+#include "ProfilingBuild.h"
 
 #include <ProjectExplorer.h>
 #include <Settings.h>
 
+#include <build/bobbackend.h>
+#include <build/cmakebackend.h>
 #include <build/devenv.h>
+
+#include <cmakemodel/model.h>
 
 #include <newui/runloop.h>
 
@@ -111,7 +119,106 @@ namespace codetools
             say("profiling needs Visual Studio with its C++ tools and profiling tools on this computer: VSDiagnostics.exe was not found");
             return;
         }
-        runs_->profile(product);
+        built_ = !product.empty() || !runs_->startsLaunchChoice();
+        std::string target = product;
+        if (checkBuild(target))
+        {
+            runs_->profile(target);
+        }
+    }
+
+    bool ProfileController::optimized() const
+    {
+        const build::BuildSession& session = build_->session();
+        if (const std::shared_ptr<build::CMakeBackend> cmake = session.cmakeBackend())
+        {
+            const std::shared_ptr<const cmakemodel::Model> model = cmake->model();   // knows a build type that CMakeLists.txt sets
+            return optimizedConfiguration(model ? model->configuration : build::configurationOf(cmake->presets(), session.selected()));
+        }
+        if (const auto bob = std::dynamic_pointer_cast<build::BobBackend>(session.backend()))
+        {
+            const build::bob::Project project = bob->project();
+            const build::bob::Profile* profile = project.profile(session.selected());
+            return profile == nullptr || optimizedFlags(profile->flags);
+        }
+        return true;
+    }
+
+    bool ProfileController::checkBuild(std::string& product)
+    {
+        const build::BuildSession& session = build_->session();
+        const std::shared_ptr<build::CMakeBackend> cmake = session.cmakeBackend();
+        if (!built_ || !cmake || build_->onHost() || runs_->busy())
+        {
+            return true;   // nothing to offer, or RunController says why nothing starts
+        }
+        std::string unused;
+        const std::optional<build::TargetInfo> target = pickRunTarget(session.targets(), product.empty() ? session.selectedTarget() : product, unused);
+        bool symbols = true;   // unless it was built before without
+        if (target)
+        {
+            product = target->name;
+            std::error_code ec;
+            const std::filesystem::path program = std::filesystem::u8path(target->artifact);
+            symbols = !std::filesystem::exists(program, ec) || hasPdb(program);
+        }
+        const bool fast = optimized();
+        if (fast && symbols)
+        {
+            return true;
+        }
+        const build::Presets presets = cmake->presets();
+        const std::optional<ProfilingPreset> found = findProfilingPreset(presets, session.selected());
+        const std::string after = " It becomes the selected preset, and its first build is a full one.";
+        std::string problem = profileNote(fast, symbols);
+        problem[0] = static_cast<char>(problem[0] - 'a' + 'A');
+        ProfileBuildDialog dialog;
+        if (found)
+        {
+            dialog.setContext(problem + ".", "The preset \"" + found->displayName + "\" is optimized and has symbols." + after, "Use That Preset");
+        }
+        else if (canAddProfilingPreset(presets, session.selected()))
+        {
+            dialog.setContext(problem + ".", "A profiling preset is this one, but Release and with symbols, in a build folder of its own. It is added to "
+                              "CMakeUserPresets.json, your own presets, which usually isn't committed." + after, "Add Profiling Preset");
+        }
+        else
+        {
+            dialog.setContext(problem + ".", "Build it optimized and with symbols for a profile you can rely on.", {});
+        }
+        dialog.showModal(context_->frame);
+        if (dialog.answer() == ProfileBuildDialog::Answer::Preset)
+        {
+            return switchPreset(found ? found->id : std::string());
+        }
+        return dialog.answer() == ProfileBuildDialog::Answer::Anyway;
+    }
+
+    bool ProfileController::switchPreset(const std::string& use)
+    {
+        build::BuildSession& session = build_->session();
+        std::string id = use;
+        if (id.empty())
+        {
+            context_->documents->saveAll();   // CMakeUserPresets.json may be open
+            std::string error;
+            const std::optional<ProfilingPreset> added =
+                addProfilingPreset(build::loadPresets(session.folder()), session.selected(), error);
+            if (!added)
+            {
+                say("no preset was added: " + error);
+                return false;
+            }
+            id = added->id;
+            session.setFolder(session.folder());   // reads the presets again
+            say("added the preset " + id + " to CMakeUserPresets.json");
+        }
+        if (!build_->select(id))
+        {
+            say("the preset " + id + " can't be selected now");
+            return false;
+        }
+        return true;
     }
 
     void ProfileController::record(const std::filesystem::path& program, unsigned long pid)
@@ -125,7 +232,8 @@ namespace codetools
         job.file = store_.newFile(program, std::chrono::system_clock::now());
         job.raw = store_.raw();
         job.symbols = program.parent_path();
-        job.preset = build_->session().selected();
+        job.preset = built_ ? build_->session().selected() : std::string();
+        job.note = profileNote(!built_ || optimized(), hasPdb(program));
         job.git = git_->client();
         job.limit = std::chrono::minutes(Settings::instance().getInt(Settings::kLongestProfile, 1, kMostMinutes));
         newui::RunLoop* loop = &newui::RunLoop::current();

@@ -206,6 +206,7 @@ namespace codetools
             }
         };
         add("--preset", job.preset);
+        add("--note", job.note);
         add("--commit", job.git ? git::headOf(*job.git) : std::string());
         Lines lines;
         if (step(args, lines) != 0)
