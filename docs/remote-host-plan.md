@@ -1,6 +1,6 @@
 # Remote host development: plan
 
-*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 to RH-3, and the first piece of RH-4 ("Where RH-4 stands").*
+*Drafted 2026-12-29 against commit 6513e49; revised the same day: a small agent on the host comes first, and LLDB is the preferred debugger. Feature 41 in `feature-roadmap.md`. Built so far: RH-0 to RH-3, and the debugger's side of RH-4 ("Where RH-4 stands").*
 
 Goal: codetools on Windows pushes the open project to a Linux machine, builds it there with problems back in the editors, runs it, and debugs it with F5.
 
@@ -228,12 +228,42 @@ RH-2, RH-3 and RH-4.
 
 ### Where RH-4 stands (2026-12-30)
 
-Done and committed (69b8514): the interface. **Next: `DapSession`; nothing of it is written, and it starts when the user says so.** To keep in mind:
+Done: the interface (69b8514), and `dbg::DapSession` (`include/dbg/dapsession.h`), which nothing in the IDE uses yet. **Next, when the user says so:**
+`LaunchOptions` with the host and the program's path there, and F5 / Ctrl+F5 on the host.
 
-1. Rerun the DAP spike with LLVM 23.1.2's `lldb-dap`, and read bob's `docs/porting.md` again. On 2026-12-30 LX-18 to LX-20 (debug information for
-   Linux, gdb, lldb) were not started, so test with C++ programs first; a bob program can run on the host but not be debugged there yet.
-2. `DapSession` over a pipe (an agent channel or a local process), tested with recorded sessions, then against WSL with both LLDB and GDB.
-3. Then `LaunchOptions` with the host and the program's path there, and F5 / Ctrl+F5 on the host.
+- **The pieces.** `DapReader` splits the messages (32 MB each at most, 64 levels). `DapPipe` is the debugger's input and output: `remote::AgentPipe`
+  on a host, `remote::LocalPipe` on this computer. `DapSession` has one worker thread, as `DebugSession` has. `terminate()` doesn't wait for a
+  debugger that hangs.
+- **Not in it:** core dumps, execute data breakpoints, input for the program, bob's traps. A program it launched can't be detached: the agent ends
+  what the debugger started.
+- **Tests.** Eleven scenarios (`unittests/dapscenarios.h`) run against lldb-dap 20.1.2, lldb-dap 23.1.8 and gdb 15.1 in WSL, through the agent
+  (`remote_tests`), and against recordings of those runs (`cppdebug_tests`, no WSL needed). How to record: `unittests/fixtures/dap/README.md`.
+  Not tried: gdb 14 or 16 and later, our own LLVM 23.1.2 build on Linux, arm64, macOS, a real network.
+
+What the debuggers do differently (spike rerun 2026-12-30), all handled inside `DapSession`:
+
+| | lldb-dap 20 | lldb-dap 23 | gdb 15.1 |
+|---|---|---|---|
+| First stop | The loader, said to be SIGSTOP | The loader, "entry" | `main`, by a breakpoint of its own |
+| `launch` | Answered at once | Answered after `configurationDone` | Starts the program before `configurationDone`, so breakpoints go first |
+| Program missing, or a space in its name | Handled | Handled | Says yes, and nothing happens: the program is loaded with `file "..."` on the console first |
+| Attach refused by the system | Explains `ptrace_scope` | Explains `ptrace_scope` | Says yes, without threads |
+| Changing breakpoints while the program runs | Yes | Yes | Refused: it is stopped for a moment. During a step the change waits for its end |
+| `hitCondition` "3" | Third hit | Third hit | Fourth hit |
+| Break on throw | `cpp_throw` | `cpp_throw` | Its filter works but reports failure and can't be removed: `catch throw` on the console |
+| Data breakpoints | Yes, by an id of its own form | Yes | `watch -l` on the console |
+| Ended by a signal | Exit code is the signal | Exit code is the signal | Exit code 0; `$_exitsignal` has it |
+| Threads | System ids | System ids; may miss a new one, its console doesn't | 1, 2, ...; system ids on the console |
+
+A program ended by a signal has the exit code 128 + signal, as in a shell.
+
+**To decide before Claude or scripts get such a session:** `evaluate` on lldb calls functions of the program, so `system("...")` runs a command on
+the host. That is as much as the console can do, but Claude may use `debug_evaluate` without a question. gdb is told not to call functions
+(`may-call-functions off`), and `$_shell` is refused. lldb-dap has no such setting that we know of; the choices are to put
+evaluate and breakpoint conditions on lldb behind the full level, or to refuse calls in the text.
+
+bob: LX-18 to LX-20 in its `docs/porting.md` (debug information for Linux, gdb, lldb) were not started on 2026-12-30, so a bob program can run on
+the host but not be debugged there yet.
 
 Open design point: `DebugService`, and `DebuggerHostController` through `DebuggerController::session()`, keep a reference to one session. Changing
 between the local and the host's debugger needs a session that stays put and forwards to the current one (or similar), and has to carry the

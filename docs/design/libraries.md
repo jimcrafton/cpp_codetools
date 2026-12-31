@@ -13,10 +13,10 @@ unless noted. Keep dependencies pointing the way the table shows: a library that
 | `cpptools_codegen` | Plans C++ source edits; clang-format | Clang LibTooling, AST matchers | `cpptools_codegen_tests` |
 | `cpptools_analysis` | Macros, templates, COFF code size | Clang LibTooling | `cpptools_analysis_tests` |
 | `mcp` | JSON-RPC/MCP server, named pipe, policy levels, JSON helpers | `paths`, newui's json5 headers | `cppdebug_tests` |
-| `cppdebug` (`dbg/`) | Debugger over dbgeng, and its MCP commands | dbgeng, `mcp`, `paths` | `cppdebug_tests` |
+| `cppdebug` (`dbg/`) | Debugger over dbgeng, the one over DAP, and the MCP commands | dbgeng, `mcp`, `paths` | `cppdebug_tests` |
 | `cppbuild` (`build/`) | Build backends, processes, diagnostics, installers | `cmakemodel`, `lex`, `mcp`, bob's front end (optional) | `cppbuild_tests` |
 | `profile` | What a running program costs: readings into points, and their history | none (std only) | `profile_tests` |
-| `remote` | Hosts over ssh and WSL, the agent's messages, push, builds and programs on a host (`src/agent` is the other end) | `cppbuild`, `mcp`, `git`, `paths`, `cmakemodel` | `remote_tests`; `agent_tests` on Linux |
+| `remote` | Hosts over ssh and WSL, the agent's messages, push, builds, programs and debuggers on a host (`src/agent` is the other end) | `cppbuild`, `mcp`, `git`, `paths`, `cmakemodel` | `remote_tests`; `agent_tests` on Linux |
 | `git` | Runs `git.exe` and reads its formats; line alignment, merges | `cppbuild`, `claudepanel`, `paths` | `git_tests` |
 | `claudepanel` | The Claude panel without its views: sidecar, approvals, usage, storage | `cppbuild`, `mcp`, `paths` | `claudepanel_tests` |
 | `claudeview` | How a conversation is drawn | `claudepanel`, newui, `lex` | `claudepanel_tests` |

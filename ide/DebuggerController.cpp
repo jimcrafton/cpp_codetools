@@ -357,6 +357,10 @@ namespace codetools
             return "bob trap: " + stop.text;
         case dbg::StopKind::Exception:
         {
+            if (stop.exceptionCode == 0 && !stop.text.empty())
+            {
+                return stop.text;   // a signal, or a throw that isn't Windows'
+            }
             char code[16];
             std::snprintf(code, sizeof(code), "0x%08X", stop.exceptionCode);
             std::string name;

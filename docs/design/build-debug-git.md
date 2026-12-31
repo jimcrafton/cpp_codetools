@@ -51,15 +51,19 @@ DebugController             polls the snapshot, holds the Locals and Watch trees
         |
 dbg::IDebugSession <------  dbg::DebugService   (debug_* commands for MCP and Python)
         |
-dbg::DebugSession          Windows' debugger
-        |
-engine thread: dbgeng
+dbg::DebugSession          Windows' debugger          dbg::DapSession     lldb-dap or gdb (not in the IDE yet)
+        |                                                     |
+engine thread: dbgeng                                 worker thread: DAP over a dbg::DapPipe
 ```
 
 dbgeng wants all its calls on one thread and blocks while the program runs. `DebugSession` hides that: it owns the engine thread, and its
 methods may be called from any other. Run-control calls return at once. `snapshot()` gives a versioned copy of the state, and
 `waitForStop()` waits for one. `IDebugSession` (`include/dbg/isession.h`) is what the rest of the code knows; another debugger is another class behind
 it.
+
+`DapSession` is that class for debuggers that speak DAP, on a host (`remote::AgentPipe`) or here (`remote::LocalPipe`). What lldb and gdb do
+differently stays inside it; the table is in [remote-host-plan.md](../remote-host-plan.md), "Where RH-4 stands". The debugger may be on another
+computer, so what it says is not trusted: sizes are limited, and a source file on a network share is dropped.
 
 - **Source breakpoints.** The session looks up the line's addresses in each module and sets an engine breakpoint at each, under one user
   breakpoint. Modules are looked at as they load, so a breakpoint in a DLL loaded later works.

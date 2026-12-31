@@ -10,6 +10,18 @@
 
 namespace remote {
 
+std::string processFields(const HostProcessOptions& options, bool input) {
+    std::string fields = "{\"args\":[";
+    for (std::size_t i = 0; i < options.args.size(); ++i) {
+        fields += (i == 0 ? "" : ",") + mcp::jsonQuote(options.args[i]);
+    }
+    fields += "],\"cwd\":" + mcp::jsonQuote(options.cwd) + ",\"env\":{";
+    for (std::size_t i = 0; i < options.env.size(); ++i) {
+        fields += (i == 0 ? "" : ",") + mcp::jsonQuote(options.env[i].first) + ":" + mcp::jsonQuote(options.env[i].second);
+    }
+    return fields + (input ? "},\"input\":true}" : "}}");
+}
+
 struct HostProcess::State {
     std::mutex mutex;   // held while a handler runs
     std::condition_variable changed;
@@ -36,15 +48,6 @@ bool HostProcess::start(std::shared_ptr<Agent> agent, const HostProcessOptions& 
     if (running()) {
         throw std::runtime_error("HostProcess::start: one is running");
     }
-    std::string fields = "{\"args\":[";
-    for (std::size_t i = 0; i < options.args.size(); ++i) {
-        fields += (i == 0 ? "" : ",") + mcp::jsonQuote(options.args[i]);
-    }
-    fields += "],\"cwd\":" + mcp::jsonQuote(options.cwd) + ",\"env\":{";
-    for (std::size_t i = 0; i < options.env.size(); ++i) {
-        fields += (i == 0 ? "" : ",") + mcp::jsonQuote(options.env[i].first) + ":" + mcp::jsonQuote(options.env[i].second);
-    }
-    fields += "}}";
     const auto state = std::make_shared<State>();
     state->lines.maxLineBytes = options.maxLineBytes;
     state->lines.oversizeLine = options.oversizeLine;
@@ -54,7 +57,7 @@ bool HostProcess::start(std::shared_ptr<Agent> agent, const HostProcessOptions& 
         reader->handler = &state->onLine;
         reader->options = &state->lines;
     }
-    const std::uint32_t job = agent == nullptr ? 0 : agent->open("process", fields, [state](Message& message) {
+    const std::uint32_t job = agent == nullptr ? 0 : agent->open("process", processFields(options, false), [state](Message& message) {
         std::lock_guard<std::mutex> lock(state->mutex);
         if (message.type == "data") {
             (message.text("stream") == "err" ? state->err : state->out).add(message.data.data(), message.data.size());

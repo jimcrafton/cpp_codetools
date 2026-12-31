@@ -29,33 +29,6 @@ std::size_t lengthAt(const std::string& bytes, std::size_t at) {
     return value;
 }
 
-// The JSON reader calls itself for each level.
-bool tooDeep(const std::string& json) {
-    std::size_t depth = 0;
-    bool quoted = false;
-    for (std::size_t i = 0; i < json.size(); ++i) {
-        const char c = json[i];
-        if (quoted) {
-            if (c == '\\') {
-                ++i;
-            } else if (c == '"') {
-                quoted = false;
-            }
-        } else if (c == '"') {
-            quoted = true;
-        } else if (c == '{' || c == '[') {
-            if (++depth > Link::kMaxDepth) {
-                return true;
-            }
-        } else if ((c == '}' || c == ']') && depth > 0) {
-            --depth;
-        } else if (c == '\'' || c == '/') {
-            return true;   // JSON5's strings and comments: we don't write them, and they would fool this count
-        }
-    }
-    return false;
-}
-
 } // namespace
 
 Link::Link(Write write, OnMessage onMessage) : write_(std::move(write)), onMessage_(std::move(onMessage)) {
@@ -193,7 +166,7 @@ void Link::writeAll() {
 bool Link::take(Message& message, std::string& problem) {
     std::string header = pending_.substr(kLengths, lengthAt(pending_, 0));
     message.data = pending_.substr(kLengths + header.size(), lengthAt(pending_, 4));
-    if (tooDeep(header) || json5::from_string(header, message.fields.doc()) || !message.fields.doc().is_object()) {
+    if (mcp::tooDeep(header, kMaxDepth) || json5::from_string(header, message.fields.doc()) || !message.fields.doc().is_object()) {
         problem = "a message that can't be read";
         return false;
     }

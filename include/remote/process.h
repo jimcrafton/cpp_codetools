@@ -23,6 +23,9 @@ struct HostProcessOptions {
     std::function<void(std::size_t bytes)> oversizeLine;
 };
 
+// The fields of the agent's "process" job. input: it gets "data" and "eof".
+std::string processFields(const HostProcessOptions& options, bool input);
+
 class HostProcess {
 public:
     // The last call. problem: why there is no exit code (it didn't start, the connection was lost); empty: there is one.

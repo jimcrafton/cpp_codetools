@@ -74,7 +74,7 @@ Run test programs directly, not through `ctest`. Narrow with `--gtest_filter=`.
 |---|---|
 | `lex_tests`, `paths_tests`, `classmodel_tests`, `cmakemodel_tests`, `cppbuild_tests`, `profile_tests`, `git_tests`, `claudepanel_tests`, `scripting_tests` | The library of that name |
 | `cpptools_tests`, `cpptools_codegen_tests`, `cpptools_analysis_tests` | The Clang-based libraries |
-| `cppdebug_tests` | The debugger and MCP |
+| `cppdebug_tests` | The debugger and MCP; the DAP debugger from recordings (`fixtures/dap/README.md`) |
 | `nativeeditcontrols_tests` | Editors, explorer, Designer, class edits |
 | `ide_tests` | The parts of `ide/` that need no window |
 | `guitest_tests` | `testharness`, driven through real input |
