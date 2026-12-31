@@ -240,6 +240,65 @@ void storeLoops(const ProfileProject& project) {
     saveProfile(stored, project.project() / "loops.ctprofile");
 }
 
+// templates.ctprofile: sum<int> 60 samples and sum<double> 30, in the loop at line 4; useSum 10.
+void storeTemplates(const ProfileProject& project) {
+    const std::string text = "template <typename T>\nT sum(T n) {\n    T all = 0;\n    for (T i = 0; i < n; i += 1) {\n        all += i;\n    }\n    return all;\n}\n"
+                             "int useSum() {\n    return sum(3) + (int)sum(4.0);\n}\n";
+    project.write("templates.cpp", text);
+    using profile::Profile;
+    Profile stored;
+    stored.about.program = "tiny.exe";
+    stored.sampleNs = 1000000;
+    stored.modules = { "tiny.exe" };
+    stored.files = { { (project.project() / "templates.cpp").string(), checksumOf(text) } };
+    stored.functions = { { 0, "sum<int>", {} }, { 0, "sum<double>", {} }, { 0, "useSum", {} } };
+    stored.frames = { { 0, 0, 5, false }, { 1, 0, 5, false }, { 2, 0, 10, false } };
+    stored.nodes = { { Profile::kNone, 2 }, { 0, 0 }, { 0, 1 } };
+    for (std::uint64_t i = 0; i < 100; ++i) {
+        stored.samples.push_back({ i * 1000000, 1, i < 60 ? 1u : i < 90 ? 2u : 0u });
+    }
+    saveProfile(stored, project.project() / "templates.ctprofile");
+}
+
+// A click as messages to the app's own window: the user's mouse stays where it is.
+void postClick(guitest::App& app, POINT at) {
+    struct Search {
+        DWORD pid;
+        POINT at;
+        HWND found;
+    } search{ app.processId(), at, nullptr };
+    ::EnumWindows([](HWND window, LPARAM data) -> BOOL {
+        auto& wanted = *reinterpret_cast<Search*>(data);
+        DWORD pid = 0;
+        ::GetWindowThreadProcessId(window, &pid);
+        RECT box{};
+        ::GetWindowRect(window, &box);
+        if (pid != wanted.pid || !::IsWindowVisible(window) || !::PtInRect(&box, wanted.at)) {
+            return TRUE;
+        }
+        wanted.found = window;
+        return FALSE;
+    }, reinterpret_cast<LPARAM>(&search));
+    if (search.found == nullptr) {
+        throw std::runtime_error("no window of the app is there");
+    }
+    HWND window = search.found;
+    POINT client = at;
+    while (true) {
+        client = at;
+        ::ScreenToClient(window, &client);
+        const HWND child = ::ChildWindowFromPointEx(window, client, CWP_SKIPINVISIBLE);
+        if (child == nullptr || child == window) {
+            break;
+        }
+        window = child;
+    }
+    const LPARAM where = MAKELPARAM(client.x, client.y);
+    ::PostMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, where);
+    ::PostMessageW(window, WM_LBUTTONUP, 0, where);
+    app.waitIdle();
+}
+
 std::string run(const std::vector<std::string>& args) {
     build::ProcessOptions options;
     options.args = args;
@@ -689,7 +748,109 @@ TEST(CodetoolsProfileMcp, HeatIsBesideTheCodeAndFollowsIt) {
     ASSERT_TRUE(heatBecomes(app, "11 100%"));
 }
 
+// A template's row and its loop, the text under the pointer, and lines that have moved.
+TEST(CodetoolsProfileTabGui, TemplatesLoopsAndTheHover) {
+    ProfileProject project;
+    storeTemplates(project);
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    const auto names = [&](const char* kind) { return namesOf(shownRows(app, kind)); };
+    const auto becomes = [&](const char* kind, const std::string& expected) {
+        const bool found = waitFor(std::chrono::seconds(20), [&]() { return names(kind) == expected; });
+        EXPECT_EQ(names(kind), expected) << kind;
+        return found;
+    };
+    const auto line = [&]() { return app.caret("cppEditorText").number("line"); };
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.resizeWindow(1600, 1000); return true; })) << "no window";
+    app.waitIdle();
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "templates.ctprofile"); return true; }));
+    app.doubleClickRow("explorerTree", "templates.ctprofile");
+    ASSERT_TRUE(becomes("function", "sum<...> (2 instances), useSum")) << "once the folder is indexed";
+    ASSERT_TRUE(becomes("loop", "for (T i = 0; i < n; i += 1) {"));
+
+    // Opened by its arrow and closed by a key.
+    const guitest::DrawnItem all = shownRows(app, "function").at(0);
+    EXPECT_TRUE(all.folded);
+    const double scale = app.windowDpi() / 96.0;
+    app.clickAt(POINT{ static_cast<LONG>(all.x + (62 + 62 + 72 + 10) * scale), all.center().y });
+    ASSERT_TRUE(becomes("function", "sum<...> (2 instances), sum<int>, sum<double>, useSum"));
+    picture(app, "profileRoot", "profile_templates.bmp");
+    app.clickAt(shownRows(app, "function").at(2).center());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return labelText(app, "profilePicked") == "sum<double>"; })) << labelText(app, "profilePicked");
+    ASSERT_TRUE(becomes("loop", "for (T i = 0; i < n; i += 1) {"));
+    app.clickAt(shownRows(app, "function").at(0).center());
+    app.key(VK_LEFT);
+    ASSERT_TRUE(becomes("function", "sum<...> (2 instances), useSum"));
+
+    // To the loop, and then to where the lines are after an edit that isn't saved.
+    ASSERT_TRUE(becomes("loop", "for (T i = 0; i < n; i += 1) {"));
+    app.clickAt(shownRows(app, "loop").at(0).center());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "templates.cpp"; }));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return line() == 4; })) << line();
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    app.key(VK_RETURN);
+    app.key(VK_RETURN);
+    app.doubleClickRow("explorerTree", "templates.ctprofile");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "templates.ctprofile"; }));
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shownRows(app, "loop").size() == 1 && shownRows(app, "loop")[0].detail == "90.0% lines 6-8"; }));
+    app.doubleClickAt(shownRows(app, "function").at(1).center());   // useSum, compiled at line 10
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "templates.cpp *"; })) << selectedTab(app);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return line() == 12; })) << line();
+
+    // On a use of an instance: what the template cost.
+    const std::string text = "\n\ntemplate <typename T>\nT sum(T n) {\n    T all = 0;\n    for (T i = 0; i < n; i += 1) {\n        all += i;\n    }\n    return all;\n}\n"
+                             "int useSum() {\n    return sum(3) + (int)sum(4.0);\n}\n";
+    app.hoverText("cppEditorText", text.find("sum(3)"));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.tooltipText().find("90.0% of the last profile, called from useSum") != std::string::npos; }))
+        << app.tooltipText();
+    app.requestClose();
+}
+
 // Without mouse or keyboard: the tab opens and says what is in the file.
+TEST(CodetoolsProfileMcp, TemplatesAreOneRowAndLoopsAreListed) {
+    ProfileProject project;
+    storeTemplates(project);
+    std::vector<std::string> arguments = project.arguments();
+    const std::string pipe = "\\\\.\\pipe\\codetools-guitest-templates-" + std::to_string(::GetCurrentProcessId());
+    arguments.back() = pipe;
+    guitest::App app(CODETOOLS_EXE, arguments);
+    guitest::McpClient client(pipe);
+    client.call("open_document", "{\"path\":\"" + (project.project() / "templates.ctprofile").generic_string() + "\"}");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(30), [&]() { return namesOf(shownRows(app, "function")) == "sum<...> (2 instances), useSum"; }))
+        << namesOf(shownRows(app, "function"));
+    EXPECT_EQ(shownRows(app, "function").at(0).detail, "90.0% 90.0% 90 templates.cpp:5");
+    EXPECT_NE(app.property("profilePicked", "text").find("The hottest of sum<...> (2 instances)"), std::string::npos) << app.property("profilePicked", "text");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shownRows(app, "loop").size() == 1; }));
+    const std::vector<guitest::DrawnItem> loops = shownRows(app, "loop");
+    ASSERT_EQ(loops.size(), 1u);
+    EXPECT_EQ(loops[0].text, "for (T i = 0; i < n; i += 1) {");
+    EXPECT_EQ(loops[0].detail, "90.0% lines 4-6");
+    picture(app, "profileRoot", "profile_templates.bmp");
+    // Edited and not saved: the index reads the editor's text, and the loop is where it is there.
+    client.call("open_document", "{\"path\":\"" + (project.project() / "templates.cpp").generic_string() + "\"}");
+    client.call("edit_document", "{\"path\":\"" + (project.project() / "templates.cpp").generic_string() +
+                                     "\",\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":1,\"newText\":\"\\n\\n\\n\\n\\n\"}");
+    ::Sleep(5000);   // longer than it takes to index the text and look at the index again
+    client.call("open_document", "{\"path\":\"" + (project.project() / "templates.ctprofile").generic_string() + "\"}");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shownRows(app, "loop").size() == 1 && shownRows(app, "loop")[0].detail == "90.0% lines 9-11"; }));
+    EXPECT_EQ(namesOf(shownRows(app, "function")), "sum<...> (2 instances), useSum");
+    postClick(app, shownRows(app, "function").at(1).center());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return labelText(app, "profilePicked") == "useSum"; })) << labelText(app, "profilePicked");
+    ::Sleep(1000);
+    EXPECT_EQ(namesOf(shownRows(app, "loop")), "") << "it is not taken for the function that is now at its old lines";
+    client.call("close_document", "{\"path\":\"" + (project.project() / "templates.cpp").generic_string() + "\",\"discard\":true}");
+    postClick(app, shownRows(app, "function").at(0).center());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shownRows(app, "loop").size() == 1 && shownRows(app, "loop")[0].detail == "90.0% lines 4-6"; }));
+    // Changed on disk, where the compiled text was all there is of it: its lines can't be told any more.
+    std::ifstream in(project.project() / "templates.cpp", std::ios::binary);
+    const std::string text(std::istreambuf_iterator<char>(in), {});
+    in.close();
+    project.write("templates.cpp", "// one\n" + text);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shownRows(app, "loop").empty(); }));
+    ASSERT_TRUE(app.closeWindow());
+}
+
 TEST(CodetoolsProfileMcp, AStoredProfileOpensAsATab) {
     ProfileProject project;
     storeProfile(project);

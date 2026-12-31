@@ -112,10 +112,35 @@ namespace codetools
         }
         const double end = rect.left() + rect.size().width;
         const double place = (end - left) * list->placeShare();
-        cell(row.name, left + kEdge, end - place - left - 2.0 * kEdge, false);
+        const double name = left + kEdge + (row.inner || row.arrow != ProfileRow::Arrow::None ? kArrow : 0.0f);
+        if (row.arrow != ProfileRow::Arrow::None)
+        {
+            constexpr double kHalf = 3.5;
+            const double x = left + kEdge + kHalf;
+            const double middle = rect.top() + rect.size().height * 0.5;
+            if (row.arrow == ProfileRow::Arrow::Open)
+            {
+                ctx.fill_triangle(x - kHalf, middle - kHalf * 0.5, x + kHalf, middle - kHalf * 0.5, x, middle + kHalf * 0.7);
+            }
+            else
+            {
+                ctx.fill_triangle(x - kHalf * 0.5, middle - kHalf, x + kHalf * 0.7, middle, x - kHalf * 0.5, middle + kHalf);
+            }
+        }
+        cell(row.name, name, end - place - kEdge - name, false);
         ctx.set_fill_style(color(row.faint ? newui::UIColorRole::DisabledText : newui::UIColorRole::MutedText));
         cell(row.place, end - place + kEdge, place - 2.0 * kEdge, false);
         ctx.restore();
+    }
+
+    float ProfileListController::nameLeft() const
+    {
+        float left = 0.0f;
+        for (const float width : numberWidths_)
+        {
+            left += width;
+        }
+        return left;
     }
 
     newui::ListItem* ProfileListController::createItem(std::size_t)
@@ -185,6 +210,7 @@ namespace codetools
         functions_ = makeList("profileFunctions", { kShareWidth, kShareWidth, kSamplesWidth }, kPlaceShare);
         callers_ = makeList("profileCallers", { kShareWidth, kSamplesWidth }, 0.0f);
         callees_ = makeList("profileCallees", { kShareWidth, kSamplesWidth }, 0.0f);
+        loops_ = makeList("profileLoops", { kShareWidth }, kPlaceShare);
         treeModel_ = new ProfileTreeModel(*model_);
         tree_->setController(new CallTreeController());   // both adopted
         tree_->setModel(treeModel_);
@@ -232,7 +258,8 @@ namespace codetools
             const std::optional<std::size_t> at = list.selectedIndex();
             if (!filling_ && at && *at < functions_.rows->rows().size())
             {
-                model_->pick(functions_.rows->rows()[*at].function);
+                const ProfileRow& row = functions_.rows->rows()[*at];
+                model_->pick(row.function, row.arrow != ProfileRow::Arrow::None);
             }
             return newui::SyncReturn::Handled;
         });
@@ -243,17 +270,38 @@ namespace codetools
                 openSource(functions_.rows->rows()[*at].function);
             }
         };
-        connect(functions_.view->onMouseDblClick, [openSelected](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
-            openSelected();
+        connect(functions_.view->onMouseDblClick, [this, openSelected](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
+            const std::optional<std::size_t> row = rowAt(functions_, at);
+            const bool onArrow = row && functions_.rows->rows()[*row].arrow != ProfileRow::Arrow::None &&
+                                 at.x < functions_.controller->nameLeft() + ProfileListItem::kEdge + ProfileListItem::kArrow && at.x >= functions_.controller->nameLeft();
+            if (!onArrow)
+            {
+                openSelected();
+            }
             return newui::SyncReturn::Ignored;
         });
-        connect(functions_.view->onKeyDown, [openSelected](newui::View&, std::uint32_t, int, int, std::uint32_t key) {
+        connect(functions_.view->onKeyDown, [this, openSelected](newui::View&, std::uint32_t, int, int, std::uint32_t key) {
+            const std::optional<std::size_t> row = functions_.view->selectedIndex();
+            if (row && (key == newui::vkLeftArrow || key == newui::vkRightArrow))
+            {
+                openTemplate(*row, key == newui::vkRightArrow);
+                return newui::SyncReturn::Handled;
+            }
             if (key != newui::vkReturn)
             {
                 return newui::SyncReturn::Ignored;
             }
             openSelected();
             return newui::SyncReturn::Handled;
+        });
+        connect(functions_.view->onMouseUp, [this](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
+            const std::optional<std::size_t> row = rowAt(functions_, at);
+            const float left = functions_.controller->nameLeft();
+            if (row && at.x >= left && at.x < left + ProfileListItem::kEdge + ProfileListItem::kArrow)
+            {
+                openTemplate(*row, functions_.rows->rows()[*row].arrow == ProfileRow::Arrow::Closed);
+            }
+            return newui::SyncReturn::Ignored;
         });
         connect(picked_->onMouseMove, [this](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
             tip_->over(*picked_, at, picked_->text());   // the label shows only its start when it is long
@@ -268,6 +316,28 @@ namespace codetools
         hookTips(callees_);
         hookRelations(callers_);
         hookRelations(callees_);
+        hookClicks(loops_, [this](std::size_t row) {
+            const ProfilePlace place = model_->picked() ? model_->placeOf(*model_->picked()) : ProfilePlace();
+            if (place.known() && row < model_->loops().size())
+            {
+                onOpenLine(*this, model_->shown()->files[place.file], model_->loops()[row].line);
+            }
+        });
+        connect(loops_.view->onMouseMove, [this](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
+            const std::optional<std::size_t> row = rowAt(loops_, at);
+            const std::vector<HotLoop>& loops = model_->loops();
+            tip_->over(*loops_.view, at, !row || *row >= loops.size() ? std::string()
+                : loops[*row].text + "\n" + model_->shareText(loops[*row].samples) + " (" + std::to_string(loops[*row].samples) + " samples), with what it calls");
+            return newui::SyncReturn::Ignored;
+        });
+        connect(loops_.view->onMouseLeft, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+            tip_->hide();
+            return newui::SyncReturn::Ignored;
+        });
+        connect(loops_.view->onScrollOffsetChanged, [this](newui::View&, const newui::Point& offset) {
+            loops_.scrolled = offset.y;
+            return newui::SyncReturn::Ignored;
+        });
 
         const auto treeFunction = [this]() -> std::optional<std::uint32_t> {
             const std::optional<std::vector<std::size_t>> path = tree_->selectedPath();
@@ -330,7 +400,7 @@ namespace codetools
             model_->selectAllTime();
             return newui::SyncReturn::Handled;
         });
-        for (newui::SubView* list : { static_cast<newui::SubView*>(functions_.view), static_cast<newui::SubView*>(tree_),
+        for (newui::SubView* list : { static_cast<newui::SubView*>(functions_.view), static_cast<newui::SubView*>(tree_), static_cast<newui::SubView*>(loops_.view),
                                       static_cast<newui::SubView*>(callers_.view), static_cast<newui::SubView*>(callees_.view) })
         {
             connect(list->onKeyDown, [this](newui::View&, std::uint32_t, int, int, std::uint32_t key) {
@@ -385,14 +455,14 @@ namespace codetools
             return newui::SyncReturn::Ignored;
         });
         connect(list.view->onMouseMove, [this, &list](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
-            const float y = at.y + list.scrolled;
-            const std::size_t row = y < 0.0f ? list.rows->rows().size() : static_cast<std::size_t>(y / list.controller->resolvedItemHeight());
+            const std::optional<std::size_t> row = rowAt(list, at);
             std::string text;
-            if (row < list.rows->rows().size())
+            if (row)
             {
-                const std::uint32_t function = list.rows->rows()[row].function;
+                const std::uint32_t function = list.rows->rows()[*row].function;
                 const std::string place = model_->placeText(function);
-                text = model_->nameOf(function) + "\n" + model_->moduleOf(function) + (place.empty() ? "" : ", " + place);
+                const bool all = list.rows->rows()[*row].arrow != ProfileRow::Arrow::None;
+                text = (all ? list.rows->rows()[*row].name + ", most of it in\n" : "") + model_->nameOf(function) + "\n" + model_->moduleOf(function) + (place.empty() ? "" : ", " + place);
             }
             tip_->over(*list.view, at, text);
             return newui::SyncReturn::Ignored;
@@ -407,34 +477,59 @@ namespace codetools
         });
     }
 
+    std::optional<std::size_t> ProfileView::rowAt(const List& list, const newui::Point& at) const
+    {
+        const float y = at.y + list.scrolled;
+        const std::size_t row = y < 0.0f ? list.rows->rows().size() : static_cast<std::size_t>(y / list.controller->resolvedItemHeight());
+        return row < list.rows->rows().size() ? std::optional<std::size_t>(row) : std::nullopt;
+    }
+
+    void ProfileView::openTemplate(std::size_t row, bool open)
+    {
+        if (row < functions_.rows->rows().size() && functions_.rows->rows()[row].arrow != ProfileRow::Arrow::None)
+        {
+            // The rows change: not inside their event.
+            newui::RunLoop::current().post(this, [this, group = functions_.rows->rows()[row].group, open]() { model_->setOpen(group, open); });
+        }
+    }
+
     void ProfileView::hookRelations(List& list)
     {
-        const auto go = [this, &list]() {
-            const std::optional<std::size_t> at = list.view->selectedIndex();
-            if (at && *at < list.rows->rows().size())
+        hookClicks(list, [this, &list](std::size_t row) { model_->pick(list.rows->rows()[row].function); });
+    }
+
+    void ProfileView::hookClicks(List& list, std::function<void(std::size_t)> go)
+    {
+        const auto later = [this, &list, go = std::move(go)]() {
+            if (list.view->selectedIndex())
             {
-                // Its own rows change: not inside its event.
-                newui::RunLoop::current().post(this, [this, function = list.rows->rows()[*at].function]() { model_->pick(function); });
+                // Its own rows change, or the tab: not inside its event.
+                newui::RunLoop::current().post(this, [&list, go, row = *list.view->selectedIndex()]() {
+                    if (row < list.rows->rows().size())
+                    {
+                        go(row);
+                    }
+                });
             }
         };
         connect(list.view->onMouseDblClick, [this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
             doubleClicked_ = true;   // the first click went there already
             return newui::SyncReturn::Ignored;
         });
-        connect(list.view->onMouseUp, [this, go](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
+        connect(list.view->onMouseUp, [this, later](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
             if (!doubleClicked_)
             {
-                go();   // the press selected the row
+                later();   // the press selected the row
             }
             doubleClicked_ = false;
             return newui::SyncReturn::Ignored;
         });
-        connect(list.view->onKeyDown, [go](newui::View&, std::uint32_t, int, int, std::uint32_t key) {
+        connect(list.view->onKeyDown, [later](newui::View&, std::uint32_t, int, int, std::uint32_t key) {
             if (key != newui::vkReturn)
             {
                 return newui::SyncReturn::Ignored;
             }
-            go();
+            later();
             return newui::SyncReturn::Handled;
         });
     }
@@ -516,11 +611,19 @@ namespace codetools
         shownRows_ = model_->rowsId();
         std::vector<ProfileRow> rows;
         rows.reserve(model_->rows().size());
-        for (const profile::FunctionRow& row : model_->rows())
+        for (const ProfileFunctionRow& row : model_->rows())
         {
             const std::string place = model_->placeText(row.function);
-            rows.push_back({ row.function, { model_->shareText(row.own), model_->shareText(row.total), std::to_string(row.own) }, model_->nameOf(row.function),
-                             place.empty() ? model_->moduleOf(row.function) : place, row.total < kFewSamples });
+            ProfileRow made{ row.function, { model_->shareText(row.own), model_->shareText(row.total), std::to_string(row.own) }, model_->nameOf(row.function),
+                             place.empty() ? model_->moduleOf(row.function) : place, row.total < kFewSamples };
+            made.group = row.group;
+            made.inner = row.group != Profile::kNone && row.instances == 0;
+            if (row.instances != 0)
+            {
+                made.name = model_->templateName(row.group) + " (" + std::to_string(row.instances) + " instances)";
+                made.arrow = row.open ? ProfileRow::Arrow::Open : ProfileRow::Arrow::Closed;
+            }
+            rows.push_back(std::move(made));
         }
         functions_.view->clearSelection();
         functions_.rows->setRows(std::move(rows));
@@ -553,13 +656,27 @@ namespace codetools
     {
         const std::optional<std::uint32_t> picked = model_->picked();
         std::optional<std::size_t> selected;
+        // Of a template's row and an instance's the one that was picked; the template's when the instance isn't shown.
+        std::optional<std::size_t> around;
         for (std::size_t i = 0; picked && i < functions_.rows->rows().size() && !selected; ++i)
         {
-            if (functions_.rows->rows()[i].function == *picked)
+            const ProfileRow& row = functions_.rows->rows()[i];
+            const bool all = row.arrow != ProfileRow::Arrow::None;
+            if (row.function == *picked && all == model_->pickedAll())
             {
                 selected = i;
             }
+            else if (all && model_->sameTemplate(*picked, row.function))
+            {
+                around = i;
+            }
+            else if (row.function == *picked)
+            {
+                around = i;
+            }
         }
+        selected = selected ? selected : around;
+        const bool all = selected && functions_.rows->rows()[*selected].arrow != ProfileRow::Arrow::None;
         if (functions_.view->selectedIndex() != selected)
         {
             functions_.view->setSelectedIndex(selected);
@@ -570,17 +687,40 @@ namespace codetools
         callees_.rows->setRows(rowsOf(model_->callees()));
         const profile::FunctionRow* row = picked ? model_->rowOf(*picked) : nullptr;
         const std::string twins = picked ? model_->twinsText(*picked) : std::string();
-        picked_->setText(row == nullptr ? "No samples here" : model_->nameOf(*picked) + (twins.empty() ? "" : " (" + twins + ")"));
+        picked_->setText(row == nullptr ? "No samples here" : model_->nameOf(*picked) + (twins.empty() ? "" : " (" + twins + ")") +
+                                                         (!all ? "" : (functions_.rows->rows()[*selected].function == *picked ? "\nThe hottest of " : "\nOne of ") +
+                                                                           functions_.rows->rows()[*selected].name));
         numbers_->setText(row == nullptr ? "" : "Own " + model_->shareText(row->own) + " (" + std::to_string(row->own) + " samples), total " +
                                                     model_->shareText(row->total) + " (" + std::to_string(row->total) + ")");
         const std::string place = picked ? model_->placeText(*picked) : std::string();
         place_->setText(row == nullptr ? "" : model_->moduleOf(*picked) + (place.empty() ? "" : ", " + place));
         open_->setEnabled(row != nullptr && !place.empty());
+        showLoops();
+    }
+
+    void ProfileView::showLoops()
+    {
+        constexpr std::size_t kMostRows = 4;   // the others scroll
+        constexpr float kTitle = 22.0f;
+        std::vector<ProfileRow> rows;
+        for (const HotLoop& loop : model_->loops())
+        {
+            rows.push_back({ 0, { model_->shareText(loop.samples) }, loop.text,
+                             loop.endLine == loop.line ? "line " + std::to_string(loop.line) : "lines " + std::to_string(loop.line) + "-" + std::to_string(loop.endLine),
+                             loop.samples < kFewSamples });
+        }
+        auto* box = need<newui::SubView>("profileLoopsBox");
+        const std::size_t shown = rows.size() < kMostRows ? rows.size() : kMostRows;
+        loops_.view->clearSelection();
+        loops_.rows->setRows(std::move(rows));
+        box->setVisible(shown != 0);
+        box->setDesiredSize(newui::Size(0.0f, kTitle + loops_.controller->resolvedItemHeight() * static_cast<float>(shown) + 2.0f));
+        need<newui::SubView>("profileDetails")->updateLayout();
     }
 
     void ProfileView::automationItems(std::vector<newui::AutomationItem>& out) const
     {
-        for (const auto& [list, kind] : { std::pair<const List*, const char*>{ &functions_, "function" }, { &callers_, "caller" }, { &callees_, "callee" } })
+        for (const auto& [list, kind] : { std::pair<const List*, const char*>{ &functions_, "function" }, { &callers_, "caller" }, { &callees_, "callee" }, { &loops_, "loop" } })
         {
             const newui::Point origin = rootToLocal(list->view->localToRoot(newui::Point(0.0f, 0.0f)));
             const float height = list->controller->resolvedItemHeight();
@@ -599,6 +739,7 @@ namespace codetools
                 item.detail += row.place;
                 item.muted = row.faint;
                 item.selected = selected == i;
+                item.folded = row.arrow == ProfileRow::Arrow::Closed;
                 item.bounds = newui::Rect(origin.x, origin.y + height * static_cast<float>(i) - list->scrolled, width, height);
                 out.push_back(std::move(item));
             }

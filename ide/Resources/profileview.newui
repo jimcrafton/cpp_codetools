@@ -270,6 +270,33 @@
               ]
             },
             {
+              type: "SubView",
+              visible: false,
+              name: "profileLoopsBox",
+              layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
+              desiredSize: { type: "Size", width: 0, height: 60 },
+              desiredSizeOverride: true,
+              childViews: [
+                {
+                  type: "Label",
+                  name: "profileLoopsTitle",
+                  text: "Hot loops",
+                  style: { type: "LabelStyle", text: "Hot loops", textRole: "WindowText", textAlignment: "Left" },
+                  desiredSize: { type: "Size", width: 0, height: 22 },
+                  desiredSizeOverride: true
+                },
+                {
+                  type: "ScrollView",
+                  visible: true,
+                  name: "profileLoopsScroll",
+                  layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                  childViews: [
+                    { type: "ListView", visible: true, name: "profileLoops" }
+                  ]
+                }
+              ]
+            },
+            {
               type: "SegmentedControl",
               visible: true,
               name: "profileCallersAs",

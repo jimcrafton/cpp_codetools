@@ -6,7 +6,6 @@
 #include "git/DiffView.h"
 #include "git/HistoryView.h"
 #include "git/MergeView.h"
-#include "profile/ProfileSource.h"
 #include "profile/ProfileView.h"
 
 #include <ClassDiagramEditor.h>
@@ -212,8 +211,12 @@ namespace codetools
             }
             if (auto* profile = dynamic_cast<ProfileEditor*>(editor.get()); profile != nullptr && profile->view() != nullptr)
             {
-                connect(profile->view()->onOpenSource, [this](ProfileView&, const profile::Profile::SourceFile& file, std::size_t line) {
-                    openProfiled(file, line);
+                connect(profile->view()->onOpenSource, [this, profile](ProfileView&, const profile::Profile::SourceFile& file, std::size_t line) {
+                    onOpenProfiled(*this, profile->currentPath(), file, line);
+                    return newui::SyncReturn::Handled;
+                });
+                connect(profile->view()->onOpenLine, [this](ProfileView&, const profile::Profile::SourceFile& file, std::size_t line) {
+                    openAt(std::filesystem::u8path(file.path).make_preferred().wstring(), line, 1);
                     return newui::SyncReturn::Handled;
                 });
             }
@@ -589,22 +592,6 @@ namespace codetools
             context_->status("Couldn't open " + newui::wideToUtf8(path));
         }
         return editor;
-    }
-
-    void DocumentsController::openProfiled(const profile::Profile::SourceFile& file, std::size_t line)
-    {
-        const SourceState state = sourceState(file);
-        if (state == SourceState::Missing)
-        {
-            context_->status(file.path + " isn't on this computer");
-            return;
-        }
-        const std::wstring path = std::filesystem::u8path(file.path).make_preferred().wstring();
-        NativeEditor* editor = openAt(path, line, 1);
-        if (editor != nullptr && (state == SourceState::Changed || editor->isDirty()))
-        {
-            context_->status(fileName(path) + " has changed since the recording: line " + std::to_string(line) + " may be another one now");
-        }
     }
 
     void DocumentsController::highlight(NativeEditor& editor, std::size_t line, std::size_t endLine, std::size_t column, std::size_t endColumn)

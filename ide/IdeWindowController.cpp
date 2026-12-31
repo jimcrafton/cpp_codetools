@@ -36,6 +36,7 @@
 #include "git/GitModel.h"
 #include "GoToController.h"
 #include "QuickPickController.h"
+#include "profile/ProfileCodeController.h"
 #include "profile/ProfileController.h"
 #include "profile/ProfileHeatController.h"
 #include "profile/ProgramUsageController.h"
@@ -300,6 +301,7 @@ namespace codetools
         run_ = root.createOwned<RunController>();
         usage_ = root.createOwned<ProgramUsageController>();
         profiler_ = root.createOwned<ProfileController>();
+        profiledCode_ = root.createOwned<ProfileCodeController>();
         heat_ = root.createOwned<ProfileHeatController>();
         newFile_ = root.createOwned<NewFileController>();
         newProject_ = root.createOwned<NewProjectController>();
@@ -423,7 +425,12 @@ namespace codetools
         git_->bind(context_, *explorer_, *workspace_);
         gitDiffs_->bind(context_, *git_);
         gitEditors_->bind(context_, *git_);
-        heat_->bind(context_, *git_);
+        profiledCode_->bind(context_, *explorer_, *git_);
+        connect(cpp_->onDescribing, [this](CppLanguageController&, const std::string& usr, std::string& more) {
+            more = profiledCode_->costOf(usr);
+            return newui::SyncReturn::Handled;
+        });
+        heat_->bind(context_, *profiledCode_, *git_);
         connect(heat_->onShowAsked, [this](ProfileHeatController&, bool show) {
             saveSetting(CodeToolsVsix::Settings::kProfileHeat.key, show ? std::nullopt : std::optional<std::wstring>(L"false"), "The heat's setting is not saved: ");
             return newui::SyncReturn::Handled;
@@ -526,6 +533,7 @@ namespace codetools
             debugger_->start();
             git_->start();
             gitEditors_->start();
+            profiledCode_->start();
             heat_->start();
             conflicts_->start();
             merges_->start();
@@ -886,6 +894,7 @@ namespace codetools
         conflicts_->shutdown();
         gitEditors_->shutdown();
         heat_->shutdown();
+        profiledCode_->shutdown();
         gitDiffs_->shutdown();
         git_->shutdown();
         quickPick_->shutdown();

@@ -285,6 +285,7 @@ namespace CodeToolsVsix
             std::size_t offset = 0;
             std::uint64_t version = 0;   // editVersion() when asked: for showHover()
             std::string text;            // UTF-8, as cpptools::Session::describeAt() says it
+            std::string usr;             // what the name stands for (cpptools::SymbolAt::usr); may be empty
         };
         bool describeAt(std::size_t offset);
         newui::Delegate<CppEditor, const Description&> onDescribed;

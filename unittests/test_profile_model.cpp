@@ -182,6 +182,68 @@ TEST_F(ProfileFileTest, APartOfTheTimeAndTheColorsOfTheModules) {
     EXPECT_TRUE(model->found(1));
 }
 
+TEST_F(ProfileFileTest, InstancesOfATemplateAreOneRowThatOpens) {
+    profile_.functions[1].name = "work<int>";
+    profile_.functions[2].name = "work<float>";
+    saveProfile(profile_, file_);
+    ProfileModel* model = owner_.make<ProfileModel>(false);
+    model->load(file_);
+    const std::size_t numbers = model->numbersId();
+    codetools::ProfileDeclarations declarations;
+    declarations.all = {{"usr:work", "work", {1, 2}}};
+    declarations.ofFunction = {Profile::kNone, 0, 0, Profile::kNone, Profile::kNone};
+    model->setDeclarations(std::make_shared<const Profile>(), declarations);
+    EXPECT_EQ(model->rows().size(), 3u) << "of another profile";
+    model->setDeclarations(model->shown(), declarations);
+    EXPECT_EQ(model->numbersId(), numbers) << "the numbers are the same: the tree stays as the user opened it";
+    ASSERT_EQ(names(*model), (Names{"work<int>", "main"}));
+    const codetools::ProfileFunctionRow all = model->rows()[0];
+    EXPECT_EQ(all.instances, 2u);
+    EXPECT_EQ(all.own, 10u);
+    EXPECT_EQ(all.total, 10u);
+    EXPECT_EQ(model->templateName(all.group), "work<...>");
+    EXPECT_TRUE(model->sameTemplate(1, 2));
+    EXPECT_FALSE(model->sameTemplate(0, 0));
+
+    model->setOpen(all.group, true);
+    ASSERT_EQ(names(*model), (Names{"work<int>", "work<int>", "work<float>", "main"}));
+    EXPECT_TRUE(model->rows()[0].open);
+    EXPECT_EQ(model->rows()[1].instances, 0u);
+    EXPECT_EQ(model->rows()[1].own, 8u);
+    model->sortBy(ProfileModel::Sort::Name);
+    EXPECT_EQ(names(*model), (Names{"main", "work<int>", "work<float>", "work<int>"})) << "the row for all is before its instances, sorted alike";
+    model->sortBy(ProfileModel::Sort::Own);
+    model->setSearch("float");
+    EXPECT_EQ(names(*model), (Names{"work<int>", "work<int>", "work<float>"})) << "one that matches shows them all";
+    EXPECT_FALSE(model->found(1));
+    model->setSearch("");
+
+    // A pick of all of them, and of one; loops go with the function.
+    model->pick(1, true);
+    EXPECT_TRUE(model->pickedAll());
+    model->setLoops({{4, 6, 8, "for"}});
+    EXPECT_EQ(model->loops().size(), 1u);
+    model->pick(1);
+    EXPECT_FALSE(model->pickedAll());
+    EXPECT_EQ(model->loops().size(), 1u);
+    model->pick(2);
+    EXPECT_TRUE(model->loops().empty());
+
+    // Where only one has samples it is a function like others; and it opens again as it was.
+    profile::Selection selection;
+    selection.threads = {2};
+    model->setSelection(selection);
+    ASSERT_EQ(names(*model), (Names{"work<float>", "main"}));
+    EXPECT_EQ(model->rows()[0].instances, 0u);
+    EXPECT_EQ(model->rows()[0].group, Profile::kNone);
+    model->setSelection({});
+    EXPECT_EQ(model->rows().size(), 4u);
+    model->setOpen(0, false);
+    EXPECT_EQ(model->rows().size(), 2u);
+    model->setDeclarations(model->shown(), {{}, std::vector<std::uint32_t>(5, Profile::kNone)});
+    EXPECT_EQ(model->rows().size(), 3u) << "the index lost them";
+}
+
 TEST_F(ProfileFileTest, ADamagedOrMissingFileEndsInAMessage) {
     ProfileModel* model = owner_.make<ProfileModel>(false);
     model->load(folder_ / "none.ctprofile");

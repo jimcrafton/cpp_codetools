@@ -14,7 +14,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,6 +46,10 @@ namespace codetools
         std::string name;
         std::string place;
         bool faint = false;   // too few samples to say much
+        enum class Arrow { None, Closed, Open };
+        Arrow arrow = Arrow::None;   // before the name: its instances are, or can be, under it
+        bool inner = false;          // one of those
+        std::uint32_t group = profile::Profile::kNone;   // ProfileFunctionRow's
     };
 
     // The rows of one list. Base: newui::ListModel. Owner: the list view.
@@ -65,6 +71,7 @@ namespace codetools
     {
     public:
         static constexpr float kEdge = 6.0f;
+        static constexpr float kArrow = 14.0f;   // wide; instances are indented as much
 
         ProfileListItem() = default;
         void paint(BLContext& ctx, const newui::Rect& rect, std::size_t index, newui::ListController& controller) override;
@@ -78,6 +85,7 @@ namespace codetools
         ProfileListController(std::vector<float> numberWidths, float placeShare) : numberWidths_(std::move(numberWidths)), placeShare_(placeShare) {}
         const std::vector<float>& numberWidths() const { return numberWidths_; }
         float placeShare() const { return placeShare_; }
+        float nameLeft() const;
 
         newui::ListItem* createItem(std::size_t index) override;
         void releaseItem(newui::Item* item) override;
@@ -101,6 +109,8 @@ namespace codetools
 
         // Go to a place in the source: the file as the profile has it, and the line.
         newui::Delegate<ProfileView, const profile::Profile::SourceFile&, std::size_t> onOpenSource;
+        // The same for a line of the file as it is now.
+        newui::Delegate<ProfileView, const profile::Profile::SourceFile&, std::size_t> onOpenLine;
 
         void automationItems(std::vector<newui::AutomationItem>& out) const override;
 
@@ -122,6 +132,11 @@ namespace codetools
         List makeList(const char* name, std::vector<float> numberWidths, float placeShare);
         void hookTips(List& list);
         void hookRelations(List& list);
+        // `go` on a click of a row, and on Enter; later, as the list's rows may change.
+        void hookClicks(List& list, std::function<void(std::size_t)> go);
+        std::optional<std::size_t> rowAt(const List& list, const newui::Point& at) const;
+        void openTemplate(std::size_t row, bool open);   // a row of functions_
+        void showLoops();
         void addPictures();
         // What a segment of a control shows; the views are in the loaded child.
         struct Choice
@@ -144,6 +159,7 @@ namespace codetools
         List functions_;
         List callers_;
         List callees_;
+        List loops_;                           // ProfileModel::loops()
         bool filling_ = false;                 // the views are being set from the model
         bool doubleClicked_ = false;           // its second click goes nowhere
         std::size_t shownNumbers_ = 0;         // ProfileModel::numbersId()

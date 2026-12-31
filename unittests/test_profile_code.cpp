@@ -311,3 +311,69 @@ TEST(ProfileHeatTest, AFileIsFoundHoweverItsPathIsWritten) {
     EXPECT_TRUE(files.find("C:\\code\\c.cpp").empty());
     EXPECT_TRUE(ProfileFiles().find("a").empty());
 }
+
+TEST(ProfileCodeTest, InstancesOfOneTemplateAreFoundByNameAndDeclaration) {
+    EXPECT_EQ(withoutArguments("sum<int>"), "sum<...>");
+    EXPECT_EQ(withoutArguments("n::Box<std::vector<int>,3>::get<0>"), "n::Box<...>::get<...>");
+    EXPECT_EQ(withoutArguments("run<int>::<lambda_1>::operator()"), "run<...>::<lambda_1>::operator()");
+    EXPECT_EQ(withoutArguments("run::<lambda_1>::operator()<int>"), "run::<lambda_1>::operator()<...>");
+    EXPECT_EQ(withoutArguments("plain::name"), "plain::name");
+    EXPECT_EQ(withoutArguments("operator<<char>"), "operator<<char>") << "where its arguments start isn't clear";
+    EXPECT_EQ(withoutArguments("broken<int"), "broken<int");
+
+    Profile profile;
+    profile.functions = {{0, "sum<int>", {}}, {0, "sum<float>", {}}, {0, "sum<int>::<lambda_1>::operator()", {}}, {0, "sum<int>", {}}, {0, "one<int>", {}}, {0, "f", {}}, {0, "f", {}}};
+    ProfileDeclarations declarations;
+    declarations.all = {{"usr:sum", "sum", {}}, {"usr:other sum", "sum", {}}, {"usr:one", "one", {}}, {"usr:f", "f", {}}};
+    declarations.ofFunction = {0, 0, 0, 1, 2, 3, 3};
+    const ProfileInstances found = instancesOf(profile, declarations);
+    ASSERT_EQ(found.all.size(), 1u) << "not the lambda, another overload, a single instance, or a function that is there twice";
+    EXPECT_EQ(found.all[0].name, "sum<...>");
+    EXPECT_EQ(found.ofFunction, (std::vector<std::uint32_t>{0, 0, kNone, kNone, kNone, kNone, kNone}));
+}
+
+TEST(ProfileCodeTest, WhatADeclarationCostAndWhoCalledIt) {
+    Made made;
+    made.profile.modules = {"a.exe"};
+    made.profile.files = {{"C:\\code\\a.cpp", {}}};
+    made.profile.functions = {{0, "sum<int>", {}}, {0, "sum<float>", {}}, {0, "n::paint", {}}, {0, "load", {}}, {0, "main", {}}};
+    const std::uint32_t ofInt = made.frame(0, 3);
+    const std::uint32_t ofFloat = made.frame(1, 3);
+    const std::uint32_t paint = made.frame(2, 10);
+    const std::uint32_t load = made.frame(3, 20);
+    const std::uint32_t main = made.frame(4, 30);
+    made.stack({main, paint, ofInt, ofFloat}, 4);   // an instance that calls another: once, for paint
+    made.stack({main, paint, ofFloat}, 2);
+    made.stack({main, load, ofInt}, 3);
+    made.stack({main}, 91);
+    ProfileDeclarations declarations;
+    declarations.all = {{"usr:sum", "sum", {0, 1}}, {"usr:main", "main", {4}}, {"usr:never", "never", {}}};
+    declarations.ofFunction = {0, 0, kNone, kNone, 1};
+    const profile::CallTree tree = treeOf(made.profile);
+    const std::vector<DeclarationCost> costs = declarationCosts(tree, *profile::aggregate(made.profile, tree, {}), declarations);
+    ASSERT_EQ(costs.size(), 3u);
+    EXPECT_EQ(costs[0].samples.own, 9u);
+    EXPECT_EQ(costs[0].samples.total, 9u);
+    EXPECT_EQ(costs[0].caller, 2u);
+    EXPECT_EQ(costs[0].callerSamples, 6u);
+    EXPECT_EQ(costs[0].callers, 2u);
+    EXPECT_EQ(costText(made.profile, declarations, costs[0], 100, false), "9.0% of the last profile, called mostly from paint");
+    EXPECT_EQ(costText(made.profile, declarations, costs[1], 100, true), "100.0% of the selected time in the last profile");
+    EXPECT_EQ(costText(made.profile, declarations, costs[2], 100, false), "");
+    EXPECT_EQ(costText(made.profile, declarations, {{0, 10}, 4, 4, 5}, 100, false), "10.0% of the last profile, called most often from main");
+    EXPECT_EQ(costText(made.profile, declarations, {{0, 1}, 4, 1, 1}, 100000, false), "Less than 0.1% of the last profile, called from main");
+}
+
+TEST(ProfileCodeTest, TheHotLoopsOfAFunction) {
+    SourceCost cost;
+    cost.loops = {{{kFor, 2, 5, 1}, {1, 40}}, {{kFor, 3, 4, 2}, {30, 38}}, {{kFor, 6, 6, 1}, {50, 50}}, {{kFor, 8, 9, 1}, {1, 1}}, {{kFor, 20, 30, 1}, {1, 90}}};
+    const std::wstring text = L"f\r\n  for (a) {\r\n\tfor (b) {\r\n4\r\n5\r\nfor (c) d();\r\n7\r\n";
+    const std::vector<HotLoop> loops = hotLoops(cost, {4, 6, 8}, text, 1000);
+    ASSERT_EQ(loops.size(), 3u) << "one has too little, one is another function's";
+    EXPECT_EQ(loops[0].text, "for (c) d();");
+    EXPECT_EQ(loops[1].text, "for (a) {");
+    EXPECT_EQ(loops[1].endLine, 5u);
+    EXPECT_EQ(loops[2].text, "for (b) {");
+    EXPECT_EQ(loops[2].samples, 38u);
+    EXPECT_EQ(hotLoops(cost, {20}, text, 1000).at(0).text, "") << "the text ends before it";
+}

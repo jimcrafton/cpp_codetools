@@ -123,7 +123,51 @@ namespace codetools
         }
     }
 
-    void ProfileModel::run(std::filesystem::path file)
+    void ProfileModel::setDeclarations(const std::shared_ptr<const Profile>& of, const ProfileDeclarations& declarations)
+    {
+        if (of == nullptr || of != profile_)
+        {
+            return;
+        }
+        auto found = std::make_shared<const ProfileInstances>(instancesOf(*of, declarations));
+        const auto same = [&found](const ProfileInstances& other) {
+            return other.ofFunction == found->ofFunction && std::equal(other.all.begin(), other.all.end(), found->all.begin(), found->all.end(),
+                                                                      [](const auto& a, const auto& b) { return a.key == b.key; });
+        };
+        if (wanted_ != nullptr ? same(*wanted_) : found->all.empty())
+        {
+            return;
+        }
+        wanted_ = std::move(found);
+        run(loading_, cancel_ == nullptr);   // what is being counted may be of another selection
+    }
+
+    void ProfileModel::setOpen(std::uint32_t group, bool open)
+    {
+        if (instances_ != nullptr && group < instances_->all.size() && (open ? open_.insert(instances_->all[group].key).second : open_.erase(instances_->all[group].key) != 0))
+        {
+            fillRows();
+            onChanged(*this);
+        }
+    }
+
+    bool ProfileModel::sameTemplate(std::uint32_t a, std::uint32_t b) const
+    {
+        return instances_ != nullptr && a < instances_->ofFunction.size() && b < instances_->ofFunction.size() && instances_->ofFunction[a] != Profile::kNone &&
+               instances_->ofFunction[a] == instances_->ofFunction[b];
+    }
+
+    void ProfileModel::setLoops(std::vector<HotLoop> loops)
+    {
+        const auto same = [](const HotLoop& a, const HotLoop& b) { return std::tie(a.line, a.endLine, a.samples, a.text) == std::tie(b.line, b.endLine, b.samples, b.text); };
+        if (!std::equal(loops_.begin(), loops_.end(), loops.begin(), loops.end(), same))
+        {
+            loops_ = std::move(loops);
+            onChanged(*this);
+        }
+    }
+
+    void ProfileModel::run(std::filesystem::path file, bool onlyInstances)
     {
         if (cancel_)
         {
@@ -141,7 +185,7 @@ namespace codetools
         // The tree is still good when only the selection is another one.
         const bool sameTree = loading_.empty() && numbers_ && treeHides_ == hideSystem_;
         const auto job = [file = loading_, profile = profile_, tree = sameTree ? numbers_->tree : nullptr, hide = hideSystem_, selection = selection_,
-                          cancelled = cancel_]() {
+                          known = onlyInstances && sameTree ? numbers_ : nullptr, instances = loading_.empty() ? wanted_ : nullptr, cancelled = cancel_]() {
             Answer answer;
             answer.hidden = hide;
             answer.profile = profile;
@@ -155,7 +199,21 @@ namespace codetools
                 }
                 if (!*cancelled)
                 {
-                    answer.numbers = count(*answer.profile, tree, hide, selection, *cancelled);
+                    answer.numbers = known ? known : count(*answer.profile, tree, hide, selection, *cancelled);
+                }
+                if (answer.numbers && instances)
+                {
+                    std::vector<std::uint32_t> groupOf;
+                    groupOf.reserve(answer.profile->frames.size());
+                    for (const Profile::Frame& frame : answer.profile->frames)
+                    {
+                        groupOf.push_back(instances->ofFunction[frame.function]);
+                    }
+                    if (auto samples = profile::samplesOf(*answer.profile, *answer.numbers->tree, selection, groupOf, instances->all.size(), cancelled.get()))
+                    {
+                        answer.instances = instances;
+                        answer.ofInstances = std::move(*samples);
+                    }
                 }
             }
             catch (const std::exception& e)
@@ -201,6 +259,9 @@ namespace codetools
             lanes_ = answer.lanes;
             colorModules();
             picked_.reset();
+            pickedAll_ = false;
+            wanted_ = nullptr;   // of the profile before
+            open_.clear();
             places_.assign(profile_->functions.size(), {});
             for (const Profile::Frame& frame : profile_->frames)
             {
@@ -213,9 +274,12 @@ namespace codetools
         }
         state_ = State::Ready;
         error_.clear();
+        numbersId_ += numbers_ != answer.numbers ? 1 : 0;
         numbers_ = answer.numbers;
         treeHides_ = answer.hidden;
-        ++numbersId_;
+        instances_ = answer.instances;
+        ofInstances_ = answer.ofInstances;
+        loops_.clear();
         rowIds_.assign(profile_->functions.size() + 1, numbers_->totals.functions.size());
         for (std::size_t i = 0; i < numbers_->totals.functions.size(); ++i)
         {
@@ -225,6 +289,7 @@ namespace codetools
         fillRows();
         if (!picked_ || rowOf(*picked_) == nullptr)
         {
+            pickedAll_ = false;
             picked_ = numbers_->totals.functions.empty() ? std::nullopt : std::optional<std::uint32_t>(numbers_->totals.functions.front().function);
         }
         relate();
@@ -313,21 +378,47 @@ namespace codetools
         found_.assign(rowIds_.size(), false);
         struct Keyed
         {
-            FunctionRow row;
+            ProfileFunctionRow row;
             std::string text;
+            bool found = true;
         };
+        const std::size_t templates = instances_ != nullptr ? instances_->all.size() : 0;
+        std::vector<std::vector<Keyed>> ofTemplate(templates);
         std::vector<Keyed> found;
         for (const FunctionRow& row : numbers_->totals.functions)   // by own time, then total
         {
             const std::string name = newui::toLowerCase(nameOf(row.function));
             const std::string place = newui::toLowerCase(placeText(row.function));
-            if (search_.empty() || name.find(search_) != std::string::npos || place.find(search_) != std::string::npos ||
-                newui::toLowerCase(moduleOf(row.function)).find(search_) != std::string::npos)
+            const std::uint32_t group = templates == 0 || row.function == Profile::kNone ? Profile::kNone : instances_->ofFunction[row.function];
+            const bool matches = search_.empty() || name.find(search_) != std::string::npos || place.find(search_) != std::string::npos ||
+                newui::toLowerCase(moduleOf(row.function)).find(search_) != std::string::npos;
+            found_[row.function == Profile::kNone ? found_.size() - 1 : row.function] = matches;
+            Keyed one{ {}, sort_ == Sort::Name ? name : sort_ == Sort::Place ? place : std::string(), matches };
+            static_cast<FunctionRow&>(one.row) = row;
+            one.row.group = group;
+            (group == Profile::kNone ? found : ofTemplate[group]).push_back(std::move(one));
+        }
+        for (std::size_t i = 0; i < templates; ++i)
+        {
+            std::vector<Keyed>& instances = ofTemplate[i];
+            if (instances.size() == 1)
             {
-                found_[row.function == Profile::kNone ? found_.size() - 1 : row.function] = true;
-                found.push_back({ row, sort_ == Sort::Name ? name : sort_ == Sort::Place ? place : std::string() });
+                instances.front().row.group = Profile::kNone;   // the others have no samples here
+                found.push_back(std::move(instances.front()));
+            }
+            else if (!instances.empty())
+            {
+                Keyed all = instances.front();   // the hottest
+                all.found = std::any_of(instances.begin(), instances.end(), [](const Keyed& one) { return one.found; });
+                all.row.own = ofInstances_[i].own;
+                all.row.total = ofInstances_[i].total;
+                all.row.instances = instances.size();
+                all.row.open = open_.count(instances_->all[i].key) != 0;
+                all.text = sort_ == Sort::Name ? newui::toLowerCase(instances_->all[i].name) : all.text;
+                found.push_back(std::move(all));
             }
         }
+        found.erase(std::remove_if(found.begin(), found.end(), [](const Keyed& one) { return !one.found; }), found.end());
         const auto before = [this](const Keyed& a, const Keyed& b) {
             switch (sort_)
             {
@@ -336,19 +427,39 @@ namespace codetools
             default: return a.text < b.text;
             }
         };
-        std::stable_sort(found.begin(), found.end(), [&](const Keyed& a, const Keyed& b) { return descending_ ? before(b, a) : before(a, b); });
+        const auto sorted = [&](const Keyed& a, const Keyed& b) { return descending_ ? before(b, a) : before(a, b); };
+        if (templates != 0)
+        {
+            // As without templates where the sorted column says nothing: by own time, then total.
+            std::stable_sort(found.begin(), found.end(), [](const Keyed& a, const Keyed& b) { return std::tie(b.row.own, b.row.total) < std::tie(a.row.own, a.row.total); });
+        }
+        std::stable_sort(found.begin(), found.end(), sorted);
         rows_.reserve(found.size());
         for (const Keyed& one : found)
         {
             rows_.push_back(one.row);
+            if (one.row.open)
+            {
+                std::vector<Keyed>& instances = ofTemplate[one.row.group];
+                std::stable_sort(instances.begin(), instances.end(), sorted);
+                for (const Keyed& instance : instances)
+                {
+                    rows_.push_back(instance.row);
+                }
+            }
         }
     }
 
-    void ProfileModel::pick(std::uint32_t function)
+    void ProfileModel::pick(std::uint32_t function, bool all)
     {
-        if (picked_ != function && rowOf(function) != nullptr)
+        if ((picked_ != function || pickedAll_ != all) && rowOf(function) != nullptr)
         {
+            if (picked_ != function)
+            {
+                loops_.clear();
+            }
             picked_ = function;
+            pickedAll_ = all;
             relate();
             onChanged(*this);
         }

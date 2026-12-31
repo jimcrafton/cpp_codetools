@@ -82,7 +82,11 @@ A few seconds later the profile opens as a tab. Programs yours starts are not in
   zoom in, Backspace goes back. Colors tell modules apart.
 - **The function you pick** is at the right, with who called it and where its time went: as **Bands**, or all of them as **Lists**. Click one to go to it.
 - **Rest the pointer** on a function, a box or a band for its full name and numbers.
-- **Double-click** a function, or press Enter, to open its hottest line. The status bar says so when the file has changed since the recording.
+- **Double-click** a function, or press Enter, to open its hottest line, where it is now if you have edited the file since. The status bar says so when
+  that line itself was changed.
+- **A template's instances** are one row with all their time, like `sum<...> (3 instances)`. Click its arrow, or press Right and Left, to see each. The
+  details are then those of the hottest one. This needs the folder's index, so it can take a moment after opening the folder.
+- **Hot loops**, in the details, are the loops of the picked function that cost most. Click one to go to it.
 - **Hide System Code** is on at first: time in Windows and the C++ libraries counts for the function of yours that called them. Time that no function of
   yours caused is the row `(no caller of yours)`.
 - **Search functions** looks in names, files and modules.
@@ -95,6 +99,7 @@ While a profile is open, the editors show it beside the code:
 - It moves with the code as you type. A line you change loses its heat, as its cost is no longer known.
 - If the version of a file that was compiled can't be found any more, there is no heat, and a line above the editor says so.
 - **Debug > Heat in Editors** turns it off and on.
+- **Rest the pointer on a function's name** in C++ code to see what it cost, such as "4.1% of the last profile, called mostly from paint".
 
 In optimized code a single line is approximate: the compiler mixes neighbouring lines. The sum of a loop is safer.
 

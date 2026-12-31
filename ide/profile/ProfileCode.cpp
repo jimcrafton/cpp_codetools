@@ -1,6 +1,11 @@
 #include "ProfileCode.h"
 
+#include "ProfileLayout.h"
+
+#include <newui/utils.h>
+
 #include <algorithm>
+#include <cstdio>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -191,6 +196,208 @@ namespace codetools
             made.ofFunction[frame.function] = found->second;
             made.all[found->second].functions.push_back(frame.function);
         }
+        return made;
+    }
+
+    std::string withoutArguments(const std::string& name)
+    {
+        std::string made;
+        std::size_t depth = 0;
+        for (std::size_t i = 0; i < name.size(); ++i)
+        {
+            const char c = name[i];
+            if (c == '<' && depth == 0)
+            {
+                const bool named = i == 0 || name[i - 1] == ':' || name[i - 1] == '`';   // "<lambda_1>"
+                const std::size_t end = named ? name.find('>', i) : std::string::npos;
+                if (named && end == std::string::npos)
+                {
+                    return name;
+                }
+                if (named)
+                {
+                    made.append(name, i, end - i + 1);
+                    i = end;
+                    continue;
+                }
+                constexpr const char* kOperator = "operator";
+                const std::size_t length = std::char_traits<char>::length(kOperator);
+                if (made.size() >= length && made.compare(made.size() - length, length, kOperator) == 0)
+                {
+                    return name;   // where the operator ends and its arguments start can't be told
+                }
+                made += "<...>";
+            }
+            if (c == '<')
+            {
+                ++depth;
+            }
+            else if (c == '>' && depth != 0)
+            {
+                --depth;
+            }
+            else if (depth == 0)
+            {
+                made += c;
+            }
+        }
+        return depth == 0 ? made : name;
+    }
+
+    ProfileInstances instancesOf(const Profile& profile, const ProfileDeclarations& declarations)
+    {
+        ProfileInstances made;
+        made.ofFunction.assign(profile.functions.size(), Profile::kNone);
+        std::map<std::string, ProfileInstances::Template> found;
+        for (std::size_t i = 0; i < declarations.ofFunction.size(); ++i)
+        {
+            if (declarations.ofFunction[i] == Profile::kNone)
+            {
+                continue;
+            }
+            const std::string name = withoutArguments(profile.functions[i].name);
+            if (name == profile.functions[i].name)
+            {
+                continue;   // not an instance
+            }
+            const std::string key = declarations.all[declarations.ofFunction[i]].usr + " " + name;   // a lambda in it is not the template
+            ProfileInstances::Template& one = found[key];
+            one.key = key;
+            one.name = name;
+            one.functions.push_back(static_cast<std::uint32_t>(i));
+        }
+        for (auto& [key, one] : found)
+        {
+            if (one.functions.size() < 2)
+            {
+                continue;
+            }
+            for (const std::uint32_t function : one.functions)
+            {
+                made.ofFunction[function] = static_cast<std::uint32_t>(made.all.size());
+            }
+            made.all.push_back(std::move(one));
+        }
+        return made;
+    }
+
+    std::vector<DeclarationCost> declarationCosts(const profile::CallTree& tree, const profile::Totals& totals, const ProfileDeclarations& declarations)
+    {
+        const std::vector<profile::CallTree::Node>& nodes = tree.nodes();
+        const auto declarationAt = [&](std::uint32_t node) {
+            const std::uint32_t function = nodes[node].function;
+            return function == Profile::kNone ? Profile::kNone : declarations.ofFunction[function];
+        };
+        std::vector<DeclarationCost> made(declarations.all.size());
+        // Samples by who called: declarations first, then functions without one.
+        struct Caller
+        {
+            std::size_t samples = 0;
+            std::uint32_t function = Profile::kNone;
+            std::size_t most = 0;   // of one function of the declaration
+        };
+        std::vector<std::map<std::uint64_t, Caller>> callers(made.size());
+        for (std::size_t i = 0; i < nodes.size(); ++i)
+        {
+            const auto node = static_cast<std::uint32_t>(i);
+            const std::uint32_t declaration = totals.total[i] == 0 ? Profile::kNone : declarationAt(node);
+            if (declaration == Profile::kNone)
+            {
+                continue;
+            }
+            made[declaration].samples.own += totals.own[i];
+            std::uint32_t above = nodes[i].caller;
+            while (above != Profile::kNone && declarationAt(above) != declaration)
+            {
+                above = nodes[above].caller;
+            }
+            if (above != Profile::kNone)
+            {
+                continue;   // counted by its outermost call
+            }
+            made[declaration].samples.total += totals.total[i];
+            const std::uint32_t caller = nodes[i].caller == Profile::kNone ? Profile::kNone : nodes[nodes[i].caller].function;
+            if (caller == Profile::kNone)
+            {
+                continue;
+            }
+            const std::uint32_t known = declarations.ofFunction[caller];
+            Caller& by = callers[declaration][known != Profile::kNone ? known : std::uint64_t{ declarations.all.size() } + caller];
+            by.samples += totals.total[i];
+            if (totals.total[i] > by.most)
+            {
+                by.most = totals.total[i];
+                by.function = caller;
+            }
+        }
+        for (std::size_t i = 0; i < made.size(); ++i)
+        {
+            made[i].callers = callers[i].size();
+            for (const auto& [id, by] : callers[i])
+            {
+                if (by.samples > made[i].callerSamples)
+                {
+                    made[i].caller = by.function;
+                    made[i].callerSamples = by.samples;
+                }
+            }
+        }
+        return made;
+    }
+
+    std::string costText(const Profile& profile, const ProfileDeclarations& declarations, const DeclarationCost& cost, std::size_t samples, bool part)
+    {
+        if (cost.samples.total == 0 || samples == 0)
+        {
+            return {};
+        }
+        const double share = 100.0 * static_cast<double>(cost.samples.total) / static_cast<double>(samples);
+        char number[32];
+        std::snprintf(number, sizeof(number), share < 0.1 ? "Less than 0.1%%" : "%.1f%%", share);
+        std::string text = number + std::string(part ? " of the selected time in the last profile" : " of the last profile");
+        if (cost.caller != Profile::kNone)
+        {
+            const std::uint32_t known = declarations.ofFunction[cost.caller];
+            const std::string name = known != Profile::kNone ? declarations.all[known].name : shortName(profile.functions[cost.caller].name);
+            // "Mostly" is more than half of it.
+            const char* how = cost.callers == 1 ? ", called from " : cost.callerSamples * 2 > cost.samples.total ? ", called mostly from " : ", called most often from ";
+            text += how + (name.empty() ? "(no name)" : name);
+        }
+        return text;
+    }
+
+    std::vector<HotLoop> hotLoops(const SourceCost& cost, const std::vector<std::size_t>& lines, const std::wstring& text, std::size_t samples)
+    {
+        std::vector<HotLoop> made;
+        for (const SourceCost::Loop& loop : cost.loops)
+        {
+            const bool here = std::any_of(lines.begin(), lines.end(), [&loop](std::size_t line) { return loop.extent.line <= line && line <= loop.extent.endLine; });
+            if (here && static_cast<double>(loop.samples.total) >= kLeastHeat * static_cast<double>(samples))
+            {
+                made.push_back({ loop.extent.line, loop.extent.endLine, loop.samples.total, {} });
+            }
+        }
+        std::size_t line = 1;   // `made` is in file order
+        std::size_t at = 0;
+        for (HotLoop& loop : made)
+        {
+            for (; line < loop.line && at != std::wstring::npos; ++line)
+            {
+                const std::size_t end = text.find(L'\n', at);
+                at = end == std::wstring::npos ? end : end + 1;
+            }
+            if (at == std::wstring::npos)
+            {
+                break;
+            }
+            const std::size_t first = text.find_first_not_of(L" \t", at);
+            const std::size_t end = text.find_first_of(L"\r\n", at);
+            if (first != std::wstring::npos && (end == std::wstring::npos || first < end))
+            {
+                loop.text = newui::wideToUtf8(text.substr(first, end == std::wstring::npos ? end : end - first));
+            }
+        }
+        std::stable_sort(made.begin(), made.end(), [](const HotLoop& a, const HotLoop& b) { return a.samples > b.samples; });
         return made;
     }
 }

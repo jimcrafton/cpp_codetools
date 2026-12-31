@@ -3,6 +3,7 @@
 #include "../CommandsController.h"
 #include "../DocumentsController.h"
 #include "../git/GitController.h"
+#include "ProfileCodeController.h"
 #include "ProfilePaint.h"
 #include "ProfileStore.h"
 #include "ProfileView.h"
@@ -31,9 +32,10 @@ namespace codetools
     using CodeToolsVsix::MinimapStrip;
     using CodeToolsVsix::Settings;
 
-    void ProfileHeatController::bind(IdeContext& context, GitController& git)
+    void ProfileHeatController::bind(IdeContext& context, ProfileCodeController& code, GitController& git)
     {
         context_ = &context;
+        code_ = &code;
         git_ = &git;
         loop_ = &newui::RunLoop::current();
         const auto shown = []() { return Settings::instance().getBool(Settings::kProfileHeat); };
@@ -66,7 +68,6 @@ namespace codetools
             loop_->cancelPosts(this);
         }
         tracked_.clear();
-        sources_.clear();
     }
 
     void ProfileHeatController::beforeDestruction()
@@ -82,37 +83,9 @@ namespace codetools
         return tab && context_->documents->tabs().editorAt(*tab) == editor && it != tracked_.end() && it->second.path == path ? &it->second : nullptr;
     }
 
-    ProfileEditor* ProfileHeatController::source()
-    {
-        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
-        std::vector<std::pair<ProfileEditor*, std::wstring>> open;
-        for (std::size_t i = 0; i < tabs.count(); ++i)
-        {
-            if (auto* editor = dynamic_cast<ProfileEditor*>(tabs.editorAt(i)); editor != nullptr && editor->view() != nullptr)
-            {
-                open.emplace_back(editor, tabs.pathAt(i));
-            }
-        }
-        sources_.erase(std::remove_if(sources_.begin(), sources_.end(), [&open](const auto& known) { return std::find(open.begin(), open.end(), known) == open.end(); }),
-                       sources_.end());
-        for (const auto& one : open)
-        {
-            if (std::find(sources_.begin(), sources_.end(), one) == sources_.end())
-            {
-                sources_.push_back(one);
-            }
-        }
-        const auto front = std::find_if(sources_.begin(), sources_.end(), [&tabs](const auto& known) { return known.first == tabs.activeEditor(); });
-        if (front != sources_.end())
-        {
-            std::rotate(front, front + 1, sources_.end());
-        }
-        return sources_.empty() ? nullptr : sources_.back().first;
-    }
-
     void ProfileHeatController::ask()
     {
-        ProfileEditor* editor = Settings::instance().getBool(Settings::kProfileHeat) ? source() : nullptr;
+        ProfileEditor* editor = Settings::instance().getBool(Settings::kProfileHeat) ? code_->lastProfile() : nullptr;
         ProfileModel* model = editor != nullptr ? &editor->view()->model() : nullptr;
         if (model == nullptr || model->state() == ProfileModel::State::Failed || model->shown() == nullptr || model->numbers() == nullptr)
         {

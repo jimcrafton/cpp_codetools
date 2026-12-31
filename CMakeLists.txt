@@ -1073,6 +1073,7 @@ add_executable(codetools
     ide/profile/FlameCanvas.cpp
     ide/profile/ProfileBuildDialog.cpp
     ide/profile/ProfileCode.cpp
+    ide/profile/ProfileCodeController.cpp
     ide/profile/ProfileController.cpp
     ide/profile/ProfileHeat.cpp
     ide/profile/ProfileHeatController.cpp

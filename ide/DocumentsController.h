@@ -116,6 +116,8 @@ namespace codetools
         newui::Delegate<DocumentsController, CodeToolsVsix::NativeEditor&, const std::wstring&, std::string&> onBeforeSave;
         // A document was written to disk (UTF-8 path).
         newui::Delegate<DocumentsController, const std::string&> onSaved;
+        // From a Profile tab (its path): go to a line of a source file, as that was compiled.
+        newui::Delegate<DocumentsController, const std::wstring&, const profile::Profile::SourceFile&, std::size_t> onOpenProfiled;
         // An editor was made for a tab; the tab has it by the next turn of the run loop.
         newui::Delegate<DocumentsController> onEditorCreated;
         // The C++ file in the selected tab changed.
@@ -127,8 +129,6 @@ namespace codetools
         void beforeDestruction() override;
 
     private:
-        // From a Profile tab: the place its profile names. Says so when the file is another one now.
-        void openProfiled(const profile::Profile::SourceFile& file, std::size_t line);
         // Writes the editor's text to `path`, after onBeforeSave.
         bool write(CodeToolsVsix::NativeEditor& editor, const std::wstring& path, std::string& note);
         static constexpr std::size_t kMaxFilesNamed = 10;   // in one question

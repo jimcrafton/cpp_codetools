@@ -1491,6 +1491,7 @@ namespace CodeToolsVsix
         const std::uint64_t version = editVersion_;
         highlight_->requestLookup([this, document = document_, offset, version](const std::wstring& text) -> std::function<void()> {
             std::string answer;
+            cpptools::SymbolAt symbol;
             try
             {
                 const std::string utf8 = wideToUtf8(text);
@@ -1499,6 +1500,7 @@ namespace CodeToolsVsix
                     document->session().update(document->path(), utf8, document->flags().args);   // the parse lags an edit
                 }
                 answer = document->session().describeAt(utf8LengthOf(text, offset));
+                document->session().symbolAt(utf8LengthOf(text, offset), symbol);
             }
             catch (...)
             {
@@ -1508,7 +1510,7 @@ namespace CodeToolsVsix
             {
                 return nullptr;
             }
-            return [this, offset, version, answer]() { onDescribed(*this, Description{ offset, version, answer }); };
+            return [this, offset, version, answer, usr = symbol.usr]() { onDescribed(*this, Description{ offset, version, answer, usr }); };
         });
         return true;
     }

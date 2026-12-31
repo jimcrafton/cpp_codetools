@@ -334,8 +334,13 @@ namespace codetools
 
     void CppLanguageController::connectEditor(CodeToolsVsix::CppEditor& editor, std::vector<newui::ScopedConnection>& connections)
     {
-        connections.emplace_back(editor.onDescribed.add([](CodeToolsVsix::CppEditor& sender, const CodeToolsVsix::CppEditor::Description& description) {
-            sender.showHover(description.offset, description.version, description.text);
+        connections.emplace_back(editor.onDescribed.add([this](CodeToolsVsix::CppEditor& sender, const CodeToolsVsix::CppEditor::Description& description) {
+            std::string more;
+            if (!description.usr.empty())
+            {
+                onDescribing.syncCallFirst(*this, description.usr, more);
+            }
+            sender.showHover(description.offset, description.version, description.text + (more.empty() ? "" : "\n" + more));
             return newui::SyncReturn::Handled;
         }));
         connections.emplace_back(editor.onCompleted.add([this](CodeToolsVsix::CppEditor& sender, const CodeToolsVsix::CppEditor::Completions& answer) {

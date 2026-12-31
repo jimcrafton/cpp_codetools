@@ -23,7 +23,7 @@ A feature is a `newui::Controller` owned by the root view. It keeps its state, i
 |---|---|
 | Shell | `CommandsController`, `DocumentsController`, `ExplorerController`, `OutputController`, `ToolbarsController`, `WorkspaceController`, `QuickPickController` |
 | Language | `CppLanguageController`, `BobLanguageController`, `LanguageCommandsController`, `ReferencesController`, `GoToController`, `FindInFilesController`, `FormatController`, `BobClassesController` |
-| Build and run | `BuildController`, `RunController`, `DebuggerController`, `ProgramUsageController` (`ide/profile/`: the Performance panel), `ProfileController` (Debug > Profile, and the kept profiles; the tab is `ProfileView`), `ProfileHeatController` (its heat in the editors) |
+| Build and run | `BuildController`, `RunController`, `DebuggerController`, `ProgramUsageController` (`ide/profile/`: the Performance panel), `ProfileController` (Debug > Profile, and the kept profiles; the tab is `ProfileView`), `ProfileCodeController` (which template a function is of, its loops, where its lines are now), `ProfileHeatController` (its heat in the editors) |
 | Creating | `NewFileController`, `NewProjectController`, `AddTargetController` |
 | Git (`ide/git/`) | `GitController` (status), then one each for changes, diffs, editor marks, history, branches, conflicts, merges, the repository view and SSH keys |
 | Remote hosts (`ide/remote/`) | `HostsController` (the connection), `HostWorkController` (push, run on the host, the backend that builds there) |
@@ -68,7 +68,9 @@ large as its visible part and they draw only the rows in it.
 
 `ProfileHeatController` puts the numbers of the profile that was in front last beside the code: marks in the margin (`TextFoldingController::setHeatMarks`)
 and in the overview strip (`CppEditor::setHeatTicks`). It polls the tabs like `GitEditorController`, and counts on a thread, with `costOf` over a snapshot
-of the text. Which marks a file gets and what their tooltip says is in `ProfileHeat`, which needs no window.
+of the text. Which profile that is comes from `ProfileCodeController`, which also gives `ProfileModel` the templates and the hot loops, answers
+`CppLanguageController::onDescribing` with what a declaration cost, and opens a profile's lines (`DocumentsController::onOpenProfiled`). The counting is in
+`ProfileCode`. Which marks a file gets and what their tooltip says is in `ProfileHeat`, which needs no window.
 
 Diff, history and merge views are tabs too. A *hidden buffer* is an editor without a tab: an edit that touches many closed files
 keeps the extra ones there, unsaved, until the user saves or reviews them.

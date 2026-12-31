@@ -437,6 +437,9 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 - **A changed line** loses its heat with the next count, a fraction of a second after typing pauses; until then the mark stays where it was. Undoing the change brings it back. The counts run on a thread, over a snapshot of the text. In a file of 10 MB the first takes 0.6 s (Release), and an edit is as fast with heat as without: 149 ms each, over MCP.
 - **Without the compiled text** there is no heat, and a line above the editor says so, but only if the file would have had any.
 - Menu commands that are on or off now show a check mark in the menu bar too.
+- **The tab on the code** (part 3): `ProfileCodeController` finds the declarations in the project index on a thread, and again when the index reads one of the profile's files anew. Instances of a template are one row with their common time; picking it shows the callers, callees and numbers of the hottest one, and says so. A lambda in a template is a row of its own. Without an index the instances stay apart.
+- **Hot loops** are those of the picked function, where they are now; for a template, all its instances together. **Go to Source** and a double-click go to where the line is now, unsaved edits included; for a changed line, to where it was, and the status bar says so.
+- **Hover:** the share includes inlined code, so it can be more than the row in the tab, which counts that in the caller. Constructors say nothing: a name there means the class.
 
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.
 

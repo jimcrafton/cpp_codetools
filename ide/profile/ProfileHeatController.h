@@ -36,7 +36,7 @@ namespace CodeToolsVsix
 namespace codetools
 {
     class GitController;
-    class ProfileEditor;
+    class ProfileCodeController;
     class ProfileTip;
 
     // A profile on the code, in the open editors: a strip and a percentage in the margin beside the lines and loops that cost most, and
@@ -51,7 +51,7 @@ namespace codetools
         static constexpr int kRest = 3;                       // how many times as long as the last count took, until the next
 
         // Adds profile.heat.
-        void bind(IdeContext& context, GitController& git);
+        void bind(IdeContext& context, ProfileCodeController& code, GitController& git);
         void start();
         void shutdown();
 
@@ -109,9 +109,7 @@ namespace codetools
         static constexpr std::size_t kPointerConnections = 3;   // hook()'s; after them the notice's
 
         void poll();
-        // The profile tab the heat is of; null: none.
-        ProfileEditor* source();
-        void ask();   // question_ from it
+        void ask();   // question_, from ProfileCodeController::lastProfile()
         void hook(CodeToolsVsix::CppEditor& editor, const std::string& path);
         void follow(CodeToolsVsix::CppEditor& editor, Tracked& tracked);
         void count(CodeToolsVsix::CppEditor& editor, Tracked& tracked);
@@ -122,10 +120,9 @@ namespace codetools
         Tracked* trackedAt(CodeToolsVsix::CppEditor* editor, const std::string& path);
 
         IdeContext* context_ = nullptr;
+        ProfileCodeController* code_ = nullptr;
         GitController* git_ = nullptr;
         newui::RunLoop* loop_ = nullptr;
-        // The profile tabs, the one that was in front last at the end. Compared with the open ones before they are used.
-        std::vector<std::pair<ProfileEditor*, std::wstring>> sources_;
         std::shared_ptr<Question> question_;
         std::size_t questionNumbers_ = 0;     // ProfileModel::numbersId() of it
         ProfileFiles files_;                  // its profile's

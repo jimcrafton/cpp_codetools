@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../WorkerThread.h"
+#include "ProfileCode.h"
 
 #include <profile/aggregate.h>
 
@@ -12,6 +13,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -32,6 +34,14 @@ namespace codetools
         std::uint32_t file = profile::Profile::kNone;   // in Profile::files
         std::uint32_t line = 0;
         bool known() const { return file != profile::Profile::kNone; }
+    };
+
+    // A row of the functions: one function, or all instances of a template (`function` and the place are then the hottest one's).
+    struct ProfileFunctionRow : profile::FunctionRow
+    {
+        std::size_t instances = 0;   // not 0: all instances, so many of them
+        std::uint32_t group = profile::Profile::kNone;   // the template, for setOpen(); kNone: a function on its own
+        bool open = false;           // its instances follow
     };
 
     // What a Profile tab shows: a .ctprofile, the part of it that is looked at, and the function that is picked. Reading and counting are
@@ -69,8 +79,13 @@ namespace codetools
         static constexpr std::size_t kSamplesInPart = 4;
         const std::vector<profile::Lane>& lanes() const { return lanes_; }
 
-        // The functions, sorted, that have the search text in their name, module or file.
-        const std::vector<profile::FunctionRow>& rows() const { return rows_; }
+        // The functions, sorted, that have the search text in their name, module or file. Instances of one template are one row, which
+        // opens to show each.
+        const std::vector<ProfileFunctionRow>& rows() const { return rows_; }
+        void setOpen(std::uint32_t group, bool open);
+        const std::string& templateName(std::uint32_t group) const { return instances_->all.at(group).name; }   // "Box<...>::get"
+        // Which functions are of one template: found later than the profile, and again when the code changes. Ignored for another profile.
+        void setDeclarations(const std::shared_ptr<const profile::Profile>& of, const ProfileDeclarations& declarations);
         std::size_t rowsId() const { return rowsId_; }
         void setSearch(const std::string& text);
         bool found(std::uint32_t function) const;   // by the search text; everything is without one
@@ -80,8 +95,14 @@ namespace codetools
         bool descending() const { return descending_; }
 
         // The picked function; Profile::kNone is hidden system code, as in FunctionRow.
-        void pick(std::uint32_t function);
+        // `all`: it stands for all instances of its template; the callers and callees are its own all the same.
+        void pick(std::uint32_t function, bool all = false);
         std::optional<std::uint32_t> picked() const { return picked_; }
+        bool pickedAll() const { return pickedAll_; }
+        bool sameTemplate(std::uint32_t a, std::uint32_t b) const;
+        // The hot loops of the picked function, once they are known. Dropped with the next numbers or function.
+        void setLoops(std::vector<HotLoop> loops);
+        const std::vector<HotLoop>& loops() const { return loops_; }
         const std::vector<profile::Relation>& callers() const { return callers_; }
         const std::vector<profile::Relation>& callees() const { return callees_; }
 
@@ -119,10 +140,12 @@ namespace codetools
             std::shared_ptr<const ProfileNumbers> numbers;   // null: cancelled
             std::vector<profile::Lane> lanes;                // of a profile that was read
             bool hidden = false;                             // system code, in the numbers
+            std::shared_ptr<const ProfileInstances> instances;   // what `ofInstances` is by
+            std::vector<profile::GroupSamples> ofInstances;
             std::string error;
         };
 
-        void run(std::filesystem::path file);   // reads it first unless it is empty
+        void run(std::filesystem::path file, bool onlyInstances = false);   // reads it first unless it is empty
         void accept(const Answer& answer);
         void colorModules();
         void fillRows();
@@ -146,9 +169,15 @@ namespace codetools
         std::vector<bool> found_;            // as rowIds_
         Sort sort_ = Sort::Own;
         bool descending_ = true;
-        std::vector<profile::FunctionRow> rows_;
+        std::vector<ProfileFunctionRow> rows_;
+        std::shared_ptr<const ProfileInstances> wanted_;      // for the next numbers
+        std::shared_ptr<const ProfileInstances> instances_;   // of rows_; null: none known
+        std::vector<profile::GroupSamples> ofInstances_;
+        std::set<std::string> open_;                          // ProfileInstances::Template::key
         std::size_t rowsId_ = 0;
         std::optional<std::uint32_t> picked_;
+        bool pickedAll_ = false;
+        std::vector<HotLoop> loops_;
         std::vector<profile::Relation> callers_;
         std::vector<profile::Relation> callees_;
         std::filesystem::path loading_;      // what the running question reads; empty when it only counts
