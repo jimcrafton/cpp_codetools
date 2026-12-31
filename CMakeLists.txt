@@ -544,11 +544,13 @@ cppdebug_copy_dbgeng(cppdebug_mcp)
 # profile - what a running program costs: readings, points, history; and what a CPU recording says (docs/profiler-plan.md).
 # Standard library only.
 add_library(profile STATIC
+    src/profile/aggregate.cpp
     src/profile/etlevents.cpp
     src/profile/profile.cpp
     src/profile/profilefile.cpp
     src/profile/report.cpp
     src/profile/trace.cpp
+    include/profile/aggregate.h
     include/profile/etlevents.h
     include/profile/profile.h
     include/profile/report.h

@@ -413,6 +413,13 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 - **Not known before the first build:** whether a Release build that was never made will have a PDB. It is built without a question; the profile then says so, and the next time asks.
 - **Not done:** exported names for system DLLs (a module without a PDB is one row), and Microsoft's symbol server.
 
+### As built (PF-2, 2026-12-30)
+
+- **`profile/aggregate.h`** has all the numbers. A `CallTree` is made once for each way to look at a profile (hide system code, inlined functions on their own); a `Selection` (time, threads) only counts again, over the tree. `makeReport` is the same with everything selected.
+- **System code** is a function without a source file, or with one under Visual Studio, Windows Kits or Microsoft's own build folders (`...\src\vctools\crt`), which the PDBs of the static runtime name. Third-party libraries built with the program count as yours.
+- **Stacks with nothing of yours** stay visible as one row, `(no caller of yours)`: 26% of the typing recording, 5% of the opening one. A profile without any function of yours (no PDB) hides nothing.
+- **Checked** against a second, slow count that walks every stack, on made-up profiles with recursion, inlining and system code; and on both recordings the report is byte for byte what it was.
+
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.
 
 ### When, and on which branch

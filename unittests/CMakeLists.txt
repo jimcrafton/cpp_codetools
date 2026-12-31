@@ -116,7 +116,7 @@ add_dependencies(cppbuild_tests usage_load)
 target_compile_definitions(cppbuild_tests PRIVATE USAGE_LOAD_EXE="$<TARGET_FILE:usage_load>")
 
 # profile_tests - the usage sampler and its history, and the joining and counting of a CPU recording, with made-up readings and events.
-add_executable(profile_tests test_usage_sampler.cpp test_usage_history.cpp test_profile_trace.cpp)
+add_executable(profile_tests test_usage_sampler.cpp test_usage_history.cpp test_profile_trace.cpp test_profile_aggregate.cpp)
 target_link_libraries(profile_tests PRIVATE profile GTest::gtest_main)
 
 # profile_read_tests - recordings as files, and a real one of a program with known shares (skipped without Visual Studio's collector).

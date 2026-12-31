@@ -31,6 +31,7 @@ constexpr const char* kUsage =
     "    --top <number>       how many functions (default 20; 0: all)\n"
     "    --by own|total       own: time in the function itself (default); total: with what it calls\n"
     "    --inlined            give inlined functions rows of their own\n"
+    "    --hide-system        time in Windows and the C++ libraries is that of the function that called them\n"
     "    --json               one JSON object, for programs\n\n"
     "codetools_profile convert <recording> --out <file.ctprofile> [options]\n"
     "    Keeps one program's part of a recording, with its names and lines: it needs no PDB afterwards.\n\n"
@@ -48,6 +49,7 @@ struct Options {
     std::size_t top = 20;
     bool byTotal = false;
     bool inlined = false;
+    bool hideSystem = false;
     bool json = false;
     std::string preset;
     std::string commit;
@@ -109,6 +111,8 @@ Options parse(const std::vector<std::wstring>& arguments) {
             options.byTotal = by == L"total";
         } else if (!options.convert && name == L"--inlined") {
             options.inlined = true;
+        } else if (!options.convert && name == L"--hide-system") {
+            options.hideSystem = true;
         } else if (!options.convert && name == L"--json") {
             options.json = true;
         } else {
@@ -143,6 +147,15 @@ struct Result {
     std::vector<std::string> problems;   // with PDBs
 };
 
+// Without a module: the stacks that are nothing but hidden system code.
+profile::Profile::Function functionOf(const profile::Profile& from, const profile::FunctionRow& row) {
+    return row.function == profile::Profile::kNone ? profile::Profile::Function{0, "(no caller of yours)", {}} : from.functions[row.function];
+}
+
+std::string moduleOf(const profile::Profile& from, const profile::FunctionRow& row) {
+    return row.function == profile::Profile::kNone ? "(system)" : from.modules[from.functions[row.function].module];
+}
+
 void printJson(const Result& result, const std::vector<profile::FunctionRow>& rows, std::size_t top) {
     const profile::Profile& from = result.profile;
     std::printf("{\"process\": %s, \"pid\": %u, \"samples\": %zu, \"withoutStack\": %llu, \"sampleNs\": %llu, \"lostEvents\": %llu, \"note\": %s,\n \"problems\": [",
@@ -154,9 +167,9 @@ void printJson(const Result& result, const std::vector<profile::FunctionRow>& ro
     std::printf("],\n \"functions\": [");
     for (std::size_t i = 0; i < top; ++i) {
         const profile::FunctionRow& row = rows[i];
-        const profile::Profile::Function& function = from.functions[row.function];
+        const profile::Profile::Function function = functionOf(from, row);
         std::printf("%s\n  {\"module\": %s, \"function\": %s, \"file\": %s, \"line\": %u, \"own\": %zu, \"total\": %zu, \"twins\": [", i == 0 ? "" : ",",
-                    quoted(from.modules[function.module]).c_str(), quoted(function.name).c_str(),
+                    quoted(moduleOf(from, row)).c_str(), quoted(function.name).c_str(),
                     quoted(row.file == profile::Profile::kNone ? std::string() : from.files[row.file].path).c_str(), row.line, row.own, row.total);
         for (std::size_t twin = 0; twin < function.twins.size(); ++twin) {
             std::printf("%s%s", twin == 0 ? "" : ", ", quoted(function.twins[twin]).c_str());
@@ -189,9 +202,9 @@ void printTable(const Result& result, const std::vector<profile::FunctionRow>& r
     std::printf("\n    Own   Total  Samples  Function\n");
     for (std::size_t i = 0; i < top; ++i) {
         const profile::FunctionRow& row = rows[i];
-        const profile::Profile::Function& function = from.functions[row.function];
+        const profile::Profile::Function function = functionOf(from, row);
         std::printf("%6.1f%% %6.1f%% %8zu  %s!%s", 100.0 * static_cast<double>(row.own) / all, 100.0 * static_cast<double>(row.total) / all, row.own,
-                    from.modules[function.module].c_str(), function.name.empty() ? "(no name)" : function.name.c_str());
+                    moduleOf(from, row).c_str(), function.name.empty() ? "(no name)" : function.name.c_str());
         if (!function.twins.empty()) {
             std::printf(" (or one of %zu others with the same code)", function.twins.size());
         }
@@ -264,7 +277,10 @@ int wmain(int count, wchar_t** values) {
             }
             return 0;
         }
-        std::vector<profile::FunctionRow> rows = profile::makeReport(result.profile, options.inlined);
+        profile::CallTree::Options how;
+        how.inlined = options.inlined;
+        how.hideSystem = options.hideSystem;
+        std::vector<profile::FunctionRow> rows = profile::makeReport(result.profile, how);
         if (options.byTotal) {
             std::stable_sort(rows.begin(), rows.end(), [](const profile::FunctionRow& a, const profile::FunctionRow& b) { return a.total > b.total; });
         }
