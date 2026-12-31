@@ -110,6 +110,14 @@ target_compile_definitions(cppbuild_tests PRIVATE BOB_FIXTURES="${CMAKE_CURRENT_
 if(MSVC)
     target_compile_options(cppbuild_tests PRIVATE /utf-8)
 endif()
+# A program of known use, for Process::usage().
+add_executable(usage_load fixtures/usage_load/usage_load.cpp)
+add_dependencies(cppbuild_tests usage_load)
+target_compile_definitions(cppbuild_tests PRIVATE USAGE_LOAD_EXE="$<TARGET_FILE:usage_load>")
+
+# profile_tests - the usage sampler and its history, with made-up readings.
+add_executable(profile_tests test_usage_sampler.cpp test_usage_history.cpp)
+target_link_libraries(profile_tests PRIVATE profile GTest::gtest_main)
 
 # remote_tests - the hosts of docs/remote-host-plan.md, against WSL when there is one (wslssh.h: over ssh too).
 add_executable(remote_tests test_remote.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_build.cpp test_remote_link.cpp remotehost.h tempfolder.h wslssh.h)

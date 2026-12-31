@@ -415,6 +415,35 @@ TEST(BuildProcess, UsageCoversTheTreeWhileItRuns) {
     EXPECT_FALSE(process.usage().has_value());
 }
 
+TEST(BuildProcess, UsageIsWithinFivePercentOfAKnownLoad) {
+    // usage_load holds 100 MB and keeps one core busy.
+    Process process;
+    ProcessOptions options;
+    options.args = {USAGE_LOAD_EXE};
+    options.lowPriority = false;
+    std::atomic<bool> ready{false};
+    std::string error;
+    ASSERT_TRUE(process.start(options, [&](const std::string&) { ready = true; }, nullptr, error)) << error;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!ready && std::chrono::steady_clock::now() < end) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_TRUE(ready);
+    double cores = 0.0;
+    for (int attempt = 0; attempt < 5 && (cores < 0.95 || cores > 1.05); ++attempt) {   // other programs can take the core for a while
+        const std::optional<ProcessUsage> before = process.usage();
+        const auto from = std::chrono::steady_clock::now();
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        const std::optional<ProcessUsage> after = process.usage();
+        const auto to = std::chrono::steady_clock::now();
+        ASSERT_TRUE(before && after);
+        cores = std::chrono::duration<double>(after->cpuTime - before->cpuTime).count() / std::chrono::duration<double>(to - from).count();
+        const double megabytes = static_cast<double>(after->privateBytes) / (1 << 20);
+        EXPECT_NEAR(megabytes, 100.0, 5.0);
+    }
+    EXPECT_NEAR(cores, 1.0, 0.05);
+}
+
 TEST(BuildProcess, UsageCountsTheCpuTimeOfAChildThatHasEnded) {
     // An inner cmd counts for a while and ends; then ping runs.
     Process process;
