@@ -50,6 +50,9 @@ turn on **Options > Remote Hosts > Keep core dumps** and run it again.
 **Git says the folder belongs to someone else.** This is git's own safety check. If you trust the folder, run in the Terminal:
 `git config --global --add safe.directory <folder>`
 
+**No branch or changes in a folder on a host.** Connect first. If you are, Output says why: git is missing there, or the folder isn't the
+repository's top.
+
 **A file filter or LFS file shows up as changed.** The repository uses a program codetools doesn't run by itself. If you trust the project, choose
 **Git > Trust This Folder's Git Settings**.
 
@@ -73,7 +76,7 @@ turn on **Options > Remote Hosts > Keep core dumps** and run it again.
 
 - Panels for threads, memory, registers and disassembly, and conditional breakpoints
 - A test explorer
-- Working on another computer or in WSL
+- Git in a part of a repository on a host, and Mac hosts
 - Linux and macOS
 
 Plans are in the [roadmap](../feature-roadmap.md).

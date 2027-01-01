@@ -312,7 +312,7 @@ the host, and when the host or a preset is picked. A build never waits for it.
 
 ### Opening a folder on the host (RH-6)
 
-*Designed and approved 2026-12-31. Built: the agent's part (RH-6a), opening, saving and merging in the IDE (RH-6b), changes made on the host (RH-6c), and building and debugging there (RH-6d).*
+*Designed and approved 2026-12-31. Built: the agent's part (RH-6a), opening, saving and merging in the IDE (RH-6b), changes made on the host (RH-6c), building and debugging there (RH-6d), and git there (RH-6e).*
 
 **Goal:** open `/home/me/project` on a connected host and work in it as in a folder here: edit, save, search, navigate, git, build, F5.
 
@@ -456,6 +456,21 @@ and 20 deletions; 6a to 6d first, git on the host (6e) after them.
 - **Not yet:** the explorer's Products tab stays empty for such a folder, and without a connection the editors use this computer's flags.
 - Tests: `remote_tests` (`RemoteBuildInPlace`), a GUI test (F5 with unsaved text in a host folder).
 
+**As built (RH-6e, 2027-01-01):**
+
+- `git::Client` takes a `git::Runner`; `remote::HostGit` is the one over the agent. How they work together: `design/build-debug-git.md`, "A folder on a host".
+- The rules for `query()` hold there: no hooks, filters, fsmonitor, pager, external diff or ssh command that the repository names, and no network. The config is
+  read again when what is known of it is more than a second old, as its files can't be looked at from here.
+- **Questions** come from the agent's own program, over a socket in `~/.codetools/agent/ask-*` (mode 0700), not a port. Only the command's own processes are
+  listened to. The dialog's title names the host, since its text comes from there.
+- **Different from the design:** git's own files aren't read by path from here; `rev-parse` finds the places, and one small shell line reads the state of a
+  merge. `.git` is watched by a job of its own, not by the one for the files.
+- **Claude, MCP and scripts** get no git for such a folder, not even the status: those would be processes on the agent.
+- **Not yet:** a folder below the repository's top; worktrees and SSH keys of the host in the IDE's dialogs; git before 2.26 there; an action on so many named
+  files that they don't fit in one message (48 KB, more than Windows allows here).
+- **Not tested:** a Mac (`LOCAL_PEERPID` is written, never compiled), a real network, a home folder on a network drive (it may not allow sockets: nothing can be asked then).
+- Tests: `agent_tests` (`AgentGit`), `remote_tests` (`RemoteGit`: a push over ssh with a passphrase, and that nothing the repository names runs), a GUI test.
+
 ## Security (extends `ide-mcp-security.md`)
 
 - Hosts live in the **user's** settings, never in the project's folder. Opening a project must not cause a connection; the first connection per project asks, and says that a helper program will be installed.
@@ -476,7 +491,7 @@ and 20 deletions; 6a to 6d first, git on the host (6e) after them.
 | **RH-3 Build** | `build::Runner`, `RemoteCMakeBackend`, preset host name, path-mapped problems, cancel | Medium | A compile error on Linux is a squiggle on Windows; Cancel leaves nothing running there |
 | **RH-4 Run and debug** | `IDebugSession`, `DapSession`, remote F5 / Ctrl+F5, program input, core dumps | Large | F5 stops at a breakpoint in a Linux program with both LLDB and GDB; panels and MCP debug tools work |
 | **RH-5 Linux-aware editing** | Header cache, translated compile commands | Medium | No false errors in a POSIX source file |
-| **RH-6 Remote folders** | Files and git live on the host, a synced copy here (see "Opening a folder on the host"); RH-6a to RH-6d built | Very large | Its own steps, RH-6a to RH-6e |
+| **RH-6 Remote folders** | Files and git live on the host, a synced copy here (see "Opening a folder on the host"); RH-6a to RH-6e built | Very large | Its own steps, RH-6a to RH-6e |
 
 RH-0 to RH-3 are in order. RH-4's interface extraction can start any time, and so can RH-1's POSIX `Process`. RH-5 needs RH-3.
 

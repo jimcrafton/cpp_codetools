@@ -56,11 +56,13 @@ namespace codetools
         std::string title() const;    // "project [Dev box]"; empty: the open folder isn't a host's
         std::string status() const;   // with what waits
         std::string hostName() const { return open_ != nullptr ? open_->name : std::string(); }
+        std::shared_ptr<remote::Agent> agent() const;   // its host's; null: not connected
         std::string hostPath() const { return open_ != nullptr ? open_->path : std::string(); }
         newui::Delegate<HostFolderController> onStatusChanged;
 
-        // Before a build on the host: compares both sides and sends what waits. The gate opens once the host has everything, or with why it hasn't.
-        void sendAll();
+        // Before a build or git on the host: compares both sides and sends what waits. The gate opens once the host has everything, or with why it hasn't.
+        // compare false: only sends what is known to have changed here.
+        void sendAll(bool compare = true);
         const std::shared_ptr<remote::SaveGate>& gate() const { return gate_; }
 
         // The files changed on both sides, as paths in the folder.

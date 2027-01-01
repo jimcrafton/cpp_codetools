@@ -171,6 +171,11 @@ namespace codetools
                 sides.note = "A repository in this one: its own changes aren't shown";
                 return sides;
             }
+            else if (client.isThere() && client.query({ kLiteral, "ls-files", "--deleted", "-z", "--", relative }).out.empty())
+            {
+                sides.note = "The file is on the host only: too large for the copy here, or a link";
+                return sides;
+            }
         }
         checkText(sides);
         return sides;

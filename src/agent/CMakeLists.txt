@@ -21,8 +21,10 @@ add_library(agent_core STATIC
     ${ROOT}/src/remote/link.cpp
     ${ROOT}/src/remote/sha256.cpp
     ${ROOT}/src/remote/work.cpp
+    ask.cpp
     files.cpp
     folder.cpp
+    gitwatch.cpp
     push.cpp
     jobs.cpp
     watch.cpp)
@@ -41,6 +43,6 @@ if(AGENT_TESTS)
     set(INSTALL_GTEST OFF)
     set(BUILD_GMOCK OFF)
     add_subdirectory(${NEWUI}/3rdparty/googletest googletest EXCLUDE_FROM_ALL)
-    add_executable(agent_tests ${ROOT}/unittests/test_agent_posix.cpp ${ROOT}/unittests/test_agent_folder.cpp ${ROOT}/unittests/test_agent_watch.cpp ${ROOT}/unittests/test_remote_link.cpp)
+    add_executable(agent_tests ${ROOT}/unittests/test_agent_posix.cpp ${ROOT}/unittests/test_agent_folder.cpp ${ROOT}/unittests/test_agent_watch.cpp ${ROOT}/unittests/test_agent_git.cpp ${ROOT}/unittests/test_remote_link.cpp)
     target_link_libraries(agent_tests PRIVATE agent_core GTest::gtest_main)
 endif()

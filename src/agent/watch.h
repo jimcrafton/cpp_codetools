@@ -14,6 +14,9 @@
 
 namespace agent {
 
+// On a drive that other computers change too: the system tells only of what is done through this one.
+bool isShared(const std::string& path);
+
 // Says which files of a folder changed. The system only tells that something did, in the folders that have files of the project; what it was is
 // found by listing them again, so git's rules hold and nothing depends on the order of events. Where the system can't tell (no watches left, a
 // network drive, a Mac) the list is made every few seconds.

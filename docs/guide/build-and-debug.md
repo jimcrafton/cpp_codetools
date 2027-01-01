@@ -124,7 +124,7 @@ codetools asks whether it may save into that folder. It then works on a copy on 
   on both sides has to be merged before the build starts. There is no Build Host to pick, as this computer doesn't build it; without a connection,
   Build says so. The build folder must be inside the project, and not behind a link that leads out of it. codetools puts a `.gitignore` into a build folder it makes, so that git and
   the copy leave it out.
-- git isn't there yet: use it in a terminal on the host.
+- **Git** runs on the host, with the settings, hooks, sign-ins and SSH keys it has there, while you are connected. See [Git](git.md), "A folder on a host".
 - The copies are in `%LOCALAPPDATA%\codetools\hosts`; **Options > Remote Hosts > Copies of host folders** names another place.
 
 **Building on the host.** The Build Host toolbar shows while you are connected and the folder is a CMake project. Pick the host in it, and Configure,

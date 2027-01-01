@@ -465,6 +465,11 @@ namespace codetools
         return hosts_->agent() != nullptr && hosts_->host().shown() == project.host;
     }
 
+    std::shared_ptr<remote::Agent> HostFolderController::agent() const
+    {
+        return connected() ? hosts_->agent() : nullptr;
+    }
+
     void HostFolderController::connectionChanged()
     {
         ++browseRun_;
@@ -776,10 +781,10 @@ namespace codetools
         closeAfterSending();
     }
 
-    void HostFolderController::sendAll()
+    void HostFolderController::sendAll(bool compare)
     {
         gate_->begin();
-        sync_ = true;
+        sync_ = sync_ || compare;
         stuck_ = false;
         step();
         openGate();
@@ -803,7 +808,7 @@ namespace codetools
         {
             const std::vector<std::string> both = conflicts();
             gate_->end(both.empty() ? "" : both.front() + (both.size() == 1 ? " was" : " and " + std::to_string(both.size() - 1) + " more were") + " changed here and on " +
-                                               open_->name + ". Merge first, then build again");
+                                               open_->name + ". Merge first, then try again");
         }
     }
 

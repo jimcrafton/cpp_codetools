@@ -1,6 +1,8 @@
 // The agent's jobs, one per channel: a program that runs, or the question what the host has. Each ends with "end".
 #pragma once
 
+#include "ask.h"
+
 #include <build/process.h>
 #include <remote/link.h>
 
@@ -41,6 +43,8 @@ private:
 };
 
 // "process" {args:[...], cwd, env:{...}, input:true}: "data" {stream:"out"|"err"}, then "end" {code} or {error}. In: "data" and "eof" for its input, "kill".
+// unset:[...]: variables it doesn't get. ask:true: what it and ssh ask comes as "ask" {id} with the question as its data, and "answer" {id, text} goes back; no
+// text: the user doesn't say.
 // With terminal:{columns,rows} it runs in a terminal: "started" {pid} first, all output is "out", and "typed" {hex} and "resize" {columns,rows} come in.
 class ProcessJob : public Job {
 public:
@@ -48,7 +52,8 @@ public:
 
     static constexpr std::size_t kMaxTyped = 1u << 20;   // waiting for a program that doesn't read; more is dropped
 
-    ProcessJob(remote::Link& link, const remote::Message& request, const build::Environment& env);
+    // program: this one's full path, for what asks.
+    ProcessJob(remote::Link& link, const remote::Message& request, const build::Environment& env, const std::string& program);
     ~ProcessJob() override;
 
     bool message(remote::Message& message) override;
@@ -60,6 +65,7 @@ private:
     build::ProcessOptions options_;
     std::string problem_;   // of the request
     build::Process process_;
+    std::unique_ptr<Questions> questions_;   // about process_
     std::mutex mutex_;
     std::condition_variable changed_;
     std::deque<std::string> input_;

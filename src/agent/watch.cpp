@@ -28,9 +28,10 @@ std::string parentOf(const std::string& path) {
     return slash == std::string::npos ? std::string() : path.substr(0, slash);
 }
 
-#ifdef __linux__
-// The system tells only of what is done through this computer.
+} // namespace
+
 bool isShared(const std::string& path) {
+#ifdef __linux__
     struct statfs info {};
     if (::statfs(path.c_str(), &info) != 0) {
         return false;
@@ -48,10 +49,11 @@ bool isShared(const std::string& path) {
     default:
         return false;
     }
-}
+#else
+    (void)path;
+    return false;
 #endif
-
-} // namespace
+}
 
 FolderWatcher::FolderWatcher(std::string path, build::Environment env, bool polling)
     : path_(std::move(path)), env_(std::move(env)), folder_(path_), polling_(polling ? "it was asked for" : "") {

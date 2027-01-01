@@ -108,4 +108,15 @@ private:
     std::filesystem::path folder_;
 };
 
+// A shell script for WSL: in the repository it runs in, the remote "origin" becomes one that git reaches by ssh, over a pipe as above. ssh asks
+// whether to trust the host, then for the passphrase of the key. `folder`, on the Linux side, gets the keys and server.git.
+inline std::string remoteOverSsh(const std::string& folder, const std::string& passphrase) {
+    return "set -e\nsshd=$HOME/.cache/codetools-tests/sshd/root/usr/sbin/sshd\ntest -x $sshd\nat=" + folder + "\nmkdir -p $at\ngit init -q --bare -b main $at/server.git\n"
+           "ssh-keygen -q -t ed25519 -N '' -f $at/host\nssh-keygen -q -t ed25519 -N '" + passphrase + "' -f $at/user\nmv $at/user.pub $at/authorized\n"
+           "printf \"HostKey $at/host\\nAuthorizedKeysFile $at/authorized\\nPasswordAuthentication no\\nKbdInteractiveAuthentication no\\nUsePAM no\\nStrictModes no\\nPidFile none\\n\" > $at/config\n"
+           "printf \"Host pushtest\\n  User $(id -un)\\n  IdentityFile $at/user\\n  IdentitiesOnly yes\\n  IdentityAgent none\\n  UserKnownHostsFile $at/known\\n"
+           "  GlobalKnownHostsFile none\\n  ProxyCommand $sshd -i -f $at/config\\n\" > $at/client\n"
+           "git config core.sshCommand \"ssh -F $at/client\"\ngit remote add origin pushtest:$at/server.git\n";
+}
+
 } // namespace wslssh

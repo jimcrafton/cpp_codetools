@@ -42,6 +42,19 @@ When a merge conflicts, the files are listed under **Conflicts** in Changes.
 
 When no conflicts are left, stage the file and commit. **Give Up the Merge...** goes back to where you were before it.
 
+## A folder on a host
+
+In a folder opened with **File > Open Folder on Host...**, git runs on the host while you are connected, and everything above works the same.
+
+- It uses the host's git (2.26 or newer), with the name, email, sign-ins, hooks and SSH keys set up there. Yours on this computer aren't sent.
+- What git or ssh asks there, such as a password or a key's passphrase, you answer here. The dialog's title names the host.
+- Before git does something, your saves are sent. If a file was changed on both sides, merge it first (**Tools > Merge Changes on Host...**).
+- Commits and branches made in a terminal on the host show up by themselves.
+- Open the repository's top folder: in a folder below it, git isn't used.
+- **Git > SSH Keys...** is for keys on this computer. Make one for the host in a terminal there. A worktree is another folder on the host: open it from
+  the File menu.
+- Claude and scripts can't use git there.
+
 ## Projects from other people
 
 A repository can carry settings that name programs for git to run. For the things codetools does by itself, such as showing changes, it doesn't

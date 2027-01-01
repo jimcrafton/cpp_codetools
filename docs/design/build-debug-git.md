@@ -54,6 +54,18 @@ by `setFolder(folder, livesOn)` that only that host builds it; without the conne
 has failed. The gate is there so that the build's thread needs nothing of the controller, which may go first. `buildsThere()` is what keeps MCP
 and scripts out, also while the host isn't connected.
 
+git runs there too. `GitController::setHostFolder()` gives `git::Client` a `git::Runner`, `remote::HostGit`, which starts the host's git through the agent;
+everything built on `query()` and `act()` works as it is. What differs is in `Client`: the repository's config is read by git itself (no Windows path in it can
+lead to another computer), and the files in `.git` that say a merge is going on come through `stateFiles()`. `Repository::root` is the copy here,
+`Repository::there` the places on the host. The agent's `gitwatch` job tells that something in `.git` changed.
+
+An action first makes `HostFolderController::sendAll()` bring the saves there, and waits at the `SaveGate` on the actor's thread. Afterwards both sides are
+compared again before its `done` is called, so that whoever asked finds the files as git left them. Staging skips the two full compares.
+
+git and ssh ask by starting the agent's own program (`GIT_ASKPASS`, `SSH_ASKPASS`; `src/agent/ask.cpp`). It hands the question over a socket in a folder in
+`~/.codetools/agent` that only the user can open, and only a program started by that command is listened to. The question comes here as a message, and
+`Askpass::hostHooks()` shows it. `GitHostController` refuses for such a folder: Claude and scripts run nothing on a host.
+
 That a folder is a host's copy is in the private state (`PrivateState::hostFolder`), never in the folder:
 otherwise a cloned project could name a host's folder to write into.
 
@@ -149,6 +161,7 @@ Git Settings*. If the configuration leads to another computer, git isn't run at 
 | Line changes and patches, for change bars and staging | `changes.h` |
 | Pairing lines by what they say, for the diff tab | `alignment.h` |
 | Conflict markers, three-way merge | `conflicts.h`, `merge.h` |
+| git on a host | `git::Runner`, `remote/git.h` |
 | Everything shown | `ide/git/`: `GitModel` holds the status, one controller per feature |
 
 `GitController` reads the status again shortly after a save, a change on disk or under `.git`, and when the window comes to the front.

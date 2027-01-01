@@ -6,7 +6,7 @@ the move is done.*
 ## Where the work stands
 
 - **Remote hosts (feature 41):** RH-0 to RH-3 and `dbg::DapSession` are committed; F5, Ctrl+F5 and typing to a program on the host
-  and core dumps there are committed (RH-4). RH-5, Linux-aware editing, is committed. RH-6, opening a folder on the host, is approved; the agent's part (RH-6a) and opening and saving (RH-6b) and changes made on the host (RH-6c) are committed, building and debugging in that folder (RH-6d) is built, next is RH-6e. Details: `remote-host-plan.md`,
+  and core dumps there are committed (RH-4). RH-5, Linux-aware editing, is committed. RH-6, opening a folder on the host, is approved; the agent's part (RH-6a) and opening and saving (RH-6b) changes made on the host (RH-6c) and building and debugging in that folder (RH-6d) are committed, git there (RH-6e, the last step) is built. Details: `remote-host-plan.md`,
   "Where RH-4 stands".
 - **Installer (feature 40):** done. The MSI has never been installed anywhere; it waits for a clean PC.
 - **Crash containment test:** fixed; cause in `ide-plan.md`, "libclang quarantine".

@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <filesystem>
 #include <unordered_map>
 
 namespace git {
@@ -331,8 +330,7 @@ RepositoryInfo readRepository(Client& client, const RepositoryInfo* before) {
         }
     }
     info.worktrees = parseWorktrees(asked(client, {"worktree", "list", "--porcelain"}));
-    std::error_code ec;
-    info.merging = std::filesystem::exists(client.repository().gitDir / "MERGE_HEAD", ec);
+    info.merging = client.stateFiles({"MERGE_HEAD"}).front().has_value();
     return info;
 }
 

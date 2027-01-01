@@ -19,6 +19,11 @@ namespace mcp
     class PipeServer;
 }
 
+namespace git
+{
+    class RunningThere;
+}
+
 namespace newui
 {
     class TextField;
@@ -47,6 +52,9 @@ namespace codetools
         std::vector<std::pair<std::string, std::string>> env;
         std::function<void(build::Process&)> started;   // it runs until ended; any thread
         std::function<void()> ended;
+        // For a command on a host (hostHooks()): what runs there, and its questions; any thread, and ask() waits for the user.
+        std::function<void(std::shared_ptr<git::RunningThere>)> startedThere;
+        std::function<std::optional<std::string>(const std::string& prompt)> ask;
     };
 
     // Answers GIT_ASKPASS and SSH_ASKPASS for one git or ssh command at a time: a pipe with a name nobody can guess, that only
@@ -62,6 +70,8 @@ namespace codetools
         void bind(IdeContext& context, std::string who);
         // For the next command. Questions show over `parent`, an open modal dialog, else the window.
         AskpassHooks hooks(newui::Frame* parent = nullptr);
+        // The same for one that runs on a host, whose questions come over its connection. host: its name, for the dialog's title.
+        AskpassHooks hostHooks(const std::string& host);
         // Before the user is asked. Handled: `answer` is what to say, or nothing to refuse.
         newui::Delegate<Askpass, const std::string& /*prompt*/, std::optional<std::string>& /*answer*/> onAsked;
         // Ends the command that runs.
@@ -77,6 +87,8 @@ namespace codetools
         struct Shared;
         // On a pipe thread: nothing when it isn't the command's, or the user cancelled.
         static std::optional<std::string> ask(const std::shared_ptr<Shared>& shared, const std::string& prompt);
+        static std::optional<std::string> question(const std::shared_ptr<Shared>& shared, const std::string& prompt);
+        void begin(newui::Frame* parent, const std::string& title);
 
         IdeContext* context_ = nullptr;
         std::string who_;

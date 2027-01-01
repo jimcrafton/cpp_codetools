@@ -543,6 +543,112 @@ TEST_F(HostsGui, AProgramOfAHostFolderIsBuiltAndDebuggedThere) {
     EXPECT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return app.textOf("programText").find("== tiny exited with code 5") != std::string::npos; })) << app.textOf("programText") << "\n" << app.textOf("outputText");
 }
 
+// RH-6e: "changes, commit, history and a push with a passphrase work on a host folder", with git there.
+TEST_F(HostsGui, GitOfAHostFolderRunsThere) {
+    if (!wslssh::hasWsl() || wslssh::outputOf("wsl.exe -e sh -c \"test -x $HOME/.cache/codetools-tests/sshd/root/usr/sbin/sshd && command -v git\"").empty()) {
+        GTEST_SKIP() << "no git in WSL, or " << wslssh::Host::kMissing;
+    }
+    const auto there = [&](const std::string& script) { return wslssh::outputOf("wsl.exe -e sh -c \"cd " + home_ + "/tiny && " + script + "\""); };
+    std::ofstream(root_ / "folder" / "setup.sh", std::ios::binary)
+        << "git init -q -b main\ngit config user.name Me\ngit config user.email me@here\nprintf 'one\\n' > notes.txt\ngit add -A\ngit commit -qm First\n"
+        << wslssh::remoteOverSsh(home_ + "/ssh", "opensesame");
+    wslssh::outputOf("wsl.exe -e mkdir -p " + home_ + "/tiny");
+    there("sh $(wslpath -u '" + (root_ / "folder" / "setup.sh").generic_string() + "')");
+    ASSERT_EQ(there("git remote"), "origin\n");
+    const std::vector<std::string> all = arguments("Here = wsl", {}, false);
+    std::ofstream(root_ / "settings.json5") << "{ remote: { hosts: \"Here = wsl\" }, explorer: { defaultView: \"Files\" } }\n";
+    guitest::App app(CODETOOLS_EXE, all);
+    const auto pick = [&](const std::wstring& wanted) {
+        ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("quickPickText").visible; }));
+        ::Sleep(300);   // the one before is gone
+        app.type(wanted);
+        app.pressKey(VK_RETURN);
+    };
+    const auto branchIs = [&](const std::string& text) { return waitFor(std::chrono::seconds(20), [&]() { return app.property("statusBranch", "text") == "\"" + text + "\""; }); };
+    const auto changes = [&](const std::string& wanted) {
+        std::string text;
+        const bool same = waitFor(std::chrono::seconds(20), [&]() {
+            text.clear();
+            for (const guitest::DrawnItem& item : app.items("changesPanelView")) {
+                text += item.kind == "heading" ? std::string() : item.kind + " " + item.text + " " + item.detail + ";";
+            }
+            return text == wanted;
+        });
+        return same ? testing::AssertionSuccess() : testing::AssertionFailure() << text << "\n" << app.textOf("outputText");
+    };
+    app.chooseMenuItem("menuBar", "File", "Open Folder on Host...");
+    pick(L"Here");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(questioned(app));
+    app.pressKey('Y');
+    pick(L"tiny");
+    ASSERT_FALSE(HasFatalFailure());
+    ::Sleep(500);
+    pick(L"Open tiny");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.messageBoxText().find("saves into the folder on the host") != std::string::npos; })) << app.messageBoxText();
+    app.pressKey('Y');
+    ASSERT_TRUE(branchIs("main")) << app.property("statusBranch", "text") << app.textOf("outputText");
+
+    // A save shows up as a change; all of it is staged and committed there.
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "notes.txt"); return true; }));
+    app.doubleClickRow("explorerTree", "notes.txt");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == "one\n"; })) << app.textOf("cppEditorText");
+    app.click("cppEditorText");
+    app.key(VK_END, true);
+    app.type(L"two");
+    app.key('S', true);
+    app.chooseMenuItem("menuBar", "Git", "Commit...");
+    ASSERT_TRUE(changes("unstaged notes.txt modified;"));
+    app.click("gitMessage");
+    app.type(L"Second");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("gitCommitAll").enabled; }));
+    app.click("gitCommitAll");
+    ASSERT_TRUE(changes("")) << app.messageBoxText();
+    EXPECT_EQ(there("git log -1 --format=%s && git status --porcelain"), "Second\n");
+    EXPECT_EQ(there("tail -n 1 notes.txt"), "two");
+
+    // The first push asks where to; then ssh there asks, here.
+    app.chooseMenuItem("menuBar", "Git", "Push");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.messageBoxText().find("Push the branch main to origin") != std::string::npos; })) << app.messageBoxText();
+    app.key('Y');
+    ASSERT_TRUE(asked(app, "authenticity of host")) << app.textOf("outputText");
+    app.click("askPromptField");
+    app.type(L"yes");
+    app.click("askPromptOk");
+    ASSERT_TRUE(asked(app, "passphrase")) << app.textOf("outputText");
+    app.click("askPromptField");
+    app.type(L"opensesame");
+    app.key(VK_RETURN);
+    EXPECT_TRUE(says(app, "Push done")) << app.textOf("outputText");
+    EXPECT_EQ(there("git rev-parse --abbrev-ref @{u}"), "origin/main\n");
+    EXPECT_EQ(app.textOf("outputText").find("opensesame"), std::string::npos);
+
+    // What is done in a terminal there is seen, and what git does there to the files comes here.
+    there("git switch -qc other && printf 'else\\n' > notes.txt && git commit -qam Third");
+    EXPECT_TRUE(branchIs("other")) << app.property("statusBranch", "text");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == "else\n"; })) << app.textOf("cppEditorText");
+    app.click("statusBranch");
+    pick(L"main");
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_TRUE(branchIs("main")) << app.property("statusBranch", "text");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == "one\ntwo"; })) << app.textOf("cppEditorText");
+    EXPECT_EQ(there("git status --porcelain"), "") << "nothing went back";
+
+    app.chooseMenuItem("menuBar", "Git", "History");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() {
+        std::string rows;
+        for (const guitest::DrawnItem& item : app.items("gitHistoryView")) {
+            rows += item.text + " " + item.detail + "\n";
+        }
+        return rows.find("First") != std::string::npos && rows.find("Second") != std::string::npos;
+    }));
+
+    app.chooseMenuItem("menuBar", "Tools", "Disconnect from Host");
+    ASSERT_TRUE(says(app, "Disconnected from Here."));
+    EXPECT_TRUE(branchIs("")) << app.property("statusBranch", "text");
+}
+
 // RH-5: Linux code has no false errors while it is built on the host, and is this computer's again after that.
 TEST_F(HostsGui, LinuxCodeIsReadAsTheHostReadsItWhileItBuildsThere) {
     if (!canDebugThere()) {

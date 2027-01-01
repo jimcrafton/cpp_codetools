@@ -427,7 +427,7 @@ namespace codetools
         languageCommands_->bind(context_, { bob_, cpp_ });
         designerCommands_->bind(context_);
         format_->bind(context_);
-        git_->bind(context_, *explorer_, *workspace_);
+        git_->bind(context_, *explorer_, *workspace_, *hostFolder_);
         gitDiffs_->bind(context_, *git_);
         gitEditors_->bind(context_, *git_);
         conflicts_->bind(context_, *git_, *gitDiffs_, *build_);
@@ -507,6 +507,7 @@ namespace codetools
             setFolderText(folder);
             context_.commands->invalidate();
             build_->setFolder(folder, hostFolder_->hostName());   // it knows the folder already: bound before this
+            git_->setFolder(folder);
             explorer_->setBuildDir(build_->localBuildDir().u8string());   // also when the same folder is opened again
             return newui::SyncReturn::Handled;
         });

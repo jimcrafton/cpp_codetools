@@ -78,6 +78,11 @@ namespace codetools
         {
             return;
         }
+        if (const std::string host = git_->hostName(); !host.empty())
+        {
+            git_->say("git uses the SSH keys on " + host + " for this folder: make one there, in a terminal");
+            return;
+        }
         const build::Environment env = build::currentEnvironment();
         tools_ = git::findSshTools(git::findGit(env, git_->model().root()));
         folder_ = git::sshFolder(env);

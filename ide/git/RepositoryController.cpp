@@ -191,7 +191,7 @@ namespace codetools
         git_->read<git::RepositoryInfo>(this, [before = model_->ready() ? model_->info() : git::RepositoryInfo()](git::Client& client) { return git::readRepository(client, &before); }, [this, asked](git::RepositoryInfo info) {
             if (asked == question_ && git_->client() != nullptr)
             {
-                model_->set(std::move(info), git_->model().root().u8string(), git_->client()->trusted(), static_cast<std::int64_t>(std::time(nullptr)));
+                model_->set(std::move(info), git_->client()->isThere() ? git_->client()->repository().there.root : git_->model().root().u8string(), git_->client()->trusted(), static_cast<std::int64_t>(std::time(nullptr)));
             }
         });
     }
@@ -473,10 +473,7 @@ namespace codetools
                 return;
             }
             // Stopped at conflicts, or never begun: git said why, in Output and the status bar.
-            git_->read<bool>(this, [](git::Client& client) {
-                std::error_code ec;
-                return fs::exists(client.repository().gitDir / "MERGE_HEAD", ec);
-            }, [this, branch, message](bool merging) {
+            git_->read<bool>(this, [](git::Client& client) { return client.stateFiles({ "MERGE_HEAD" }).front().has_value(); }, [this, branch, message](bool merging) {
                 if (!merging)
                 {
                     return;
@@ -692,7 +689,11 @@ namespace codetools
         {
             return;
         }
-        const fs::path root = git_->model().root();
+        if (git_->client() == nullptr)
+        {
+            return;   // closed meanwhile
+        }
+        const fs::path root = git_->client()->isThere() ? fs::u8path(git_->client()->repository().there.root) : git_->model().root();
         std::string part = branch;
         std::replace_if(part.begin(), part.end(), [](char c) { return std::string("/\\:*?\"<>|").find(c) != std::string::npos; }, '-');
         const std::string folder = (root.parent_path() / (root.filename().u8string() + "-" + part)).generic_u8string();
@@ -717,6 +718,11 @@ namespace codetools
 
     void RepositoryController::openWorktree(const std::string& folder, bool inIde)
     {
+        if (const std::string host = git_->hostName(); !host.empty())
+        {
+            git_->say("The worktree is on " + host + ": File > Open Folder on Host... opens it");
+            return;
+        }
         // The folder is what the repository says it is.
         const paths::CheckedPath path = paths::CheckedPath::check(newui::utf8ToWide(folder));
         std::error_code ec;

@@ -109,7 +109,7 @@ build::Environment loginEnvironment() {
     return env;
 }
 
-ProcessJob::ProcessJob(remote::Link& link, const remote::Message& request, const build::Environment& env) : Job(link, request.channel) {
+ProcessJob::ProcessJob(remote::Link& link, const remote::Message& request, const build::Environment& env, const std::string& program) : Job(link, request.channel) {
     options_.env = env;
     options_.input = true;
     const json5::value args = request.field("args");
@@ -127,6 +127,12 @@ ProcessJob::ProcessJob(remote::Link& link, const remote::Message& request, const
         problem_ = "a program and its folder are needed";
     }
     options_.cwd = folder;
+    const json5::value without = request.field("unset");
+    if (without.is_array()) {
+        for (const auto& name : json5::array_view(without)) {
+            options_.env->erase(name.get_c_str(""));
+        }
+    }
     const json5::value variables = request.field("env");
     if (variables.is_object()) {
         for (const auto& [name, value] : json5::object_view(variables)) {
@@ -149,6 +155,14 @@ ProcessJob::ProcessJob(remote::Link& link, const remote::Message& request, const
     options_.rawOutput = send("out");
     options_.rawErrors = send("err");
     inputEnds_ = !options_.terminal && !request.field("input").get_bool(false);
+    if (request.field("ask").get_bool(false)) {
+        questions_ = std::make_unique<Questions>(process_, [this](std::uint32_t id, const std::string& prompt) {
+            link_.sendData(channel_, "ask", prompt.data(), prompt.size(), "{\"id\":" + std::to_string(id) + "}");
+        });
+        if (!questions_->open(program, *options_.env)) {
+            questions_.reset();   // git fails with its own message where it would have asked
+        }
+    }
     worker_ = std::thread(&ProcessJob::run, this);
 }
 
@@ -164,11 +178,21 @@ void ProcessJob::kill() {
     }
     changed_.notify_all();
     process_.kill();
+    if (questions_) {
+        questions_->removeFiles();
+    }
 }
 
 bool ProcessJob::message(remote::Message& message) {
     if (message.type == "kill") {
         kill();
+        return true;
+    }
+    if (message.type == "answer") {
+        const json5::value text = message.field("text");
+        if (questions_) {
+            questions_->answer(static_cast<std::uint32_t>(message.field("id").get<double>(0)), text.is_string() ? std::optional<std::string>(text.get_c_str("")) : std::nullopt);
+        }
         return true;
     }
     if (message.type == "resize") {
@@ -243,6 +267,9 @@ void ProcessJob::run() {
         }
         lock.unlock();
         process_.wait();
+    }
+    if (questions_) {
+        questions_->close();
     }
     mcp::ResultBuilder fields(error.empty());
     if (error.empty()) {

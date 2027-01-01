@@ -128,6 +128,11 @@ namespace codetools
 
     void GitHostController::needRepository() const
     {
+        // Claude and scripts run nothing on a host.
+        if (const std::string host = git_.hostName(); !host.empty())
+        {
+            throw HostError("git runs on " + host + " for this folder, and only the user can use it there");
+        }
         if (!git_.model().ready() || git_.client() == nullptr)
         {
             throw HostError(git_.model().note().empty() ? "git's status hasn't been read yet" : git_.model().note());

@@ -1,5 +1,6 @@
 #include "Askpass.h"
 
+#include <git/client.h>
 #include <mcp/json.h>
 #include <mcp/pipe.h>
 
@@ -88,6 +89,7 @@ namespace codetools
     {
         std::mutex mutex;
         build::Process* command = nullptr;   // the command that runs
+        std::shared_ptr<git::RunningThere> there;   // or this one, on a host
         std::atomic<bool> closing{ false };
         newui::RunLoop* loop = nullptr;
         std::string title;
@@ -105,11 +107,37 @@ namespace codetools
         who_ = std::move(who);
     }
 
-    AskpassHooks Askpass::hooks(newui::Frame* parent)
+    void Askpass::begin(newui::Frame* parent, const std::string& title)
     {
         finished();
-        AskpassHooks hooks;
         shared_ = std::make_shared<Shared>();
+        shared_->loop = &newui::RunLoop::current();
+        shared_->owner = this;
+        shared_->title = title;
+        shared_->overDialog = parent != nullptr;
+        shared_->frame = parent != nullptr ? parent : context_->frame;
+    }
+
+    AskpassHooks Askpass::hostHooks(const std::string& host)
+    {
+        begin(nullptr, who_ + " on " + host + " asks");
+        AskpassHooks hooks;
+        hooks.startedThere = [shared = shared_](std::shared_ptr<git::RunningThere> there) {
+            std::lock_guard<std::mutex> lock(shared->mutex);
+            shared->there = std::move(there);
+        };
+        hooks.ended = [shared = shared_]() {
+            std::lock_guard<std::mutex> lock(shared->mutex);
+            shared->there.reset();
+        };
+        hooks.ask = [shared = shared_](const std::string& prompt) { return question(shared, prompt); };
+        return hooks;
+    }
+
+    AskpassHooks Askpass::hooks(newui::Frame* parent)
+    {
+        begin(parent, who_ + " asks");
+        AskpassHooks hooks;
         hooks.started = [shared = shared_](build::Process& process) {
             std::lock_guard<std::mutex> lock(shared->mutex);
             shared->command = &process;
@@ -124,11 +152,6 @@ namespace codetools
         {
             return hooks;   // the command fails with its own message where it would have asked
         }
-        shared_->loop = &newui::RunLoop::current();
-        shared_->owner = this;
-        shared_->title = who_ + " asks";
-        shared_->overDialog = parent != nullptr;
-        shared_->frame = parent != nullptr ? parent : context_->frame;
         const std::wstring name = pipeName();
         server_ = std::make_unique<mcp::PipeServer>(name, [shared = shared_](std::string line) -> std::optional<std::string> {
             json5::document request;
@@ -161,6 +184,11 @@ namespace codetools
                 return std::nullopt;
             }
         }
+        return question(shared, prompt);
+    }
+
+    std::optional<std::string> Askpass::question(const std::shared_ptr<Shared>& shared, const std::string& prompt)
+    {
         const auto answer = std::make_shared<std::promise<std::optional<std::string>>>();
         std::future<std::optional<std::string>> wanted = answer->get_future();
         const auto show = [shared, prompt, answer]() {
@@ -208,6 +236,10 @@ namespace codetools
             if (shared_->command != nullptr)
             {
                 shared_->command->kill();
+            }
+            if (shared_->there != nullptr)
+            {
+                shared_->there->kill();
             }
         }
     }
