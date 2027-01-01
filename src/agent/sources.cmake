@@ -1,0 +1,21 @@
+# What codetools_agent is made of besides main.cpp, and its tests, from the top of the repository. For CMakeLists.txt here and cmake/agent.cmake.
+set(AGENT_SOURCES
+    src/build/process_posix.cpp
+    src/build/text.cpp
+    src/mcp/json.cpp
+    src/remote/link.cpp
+    src/remote/sha256.cpp
+    src/remote/work.cpp
+    src/agent/ask.cpp
+    src/agent/files.cpp
+    src/agent/folder.cpp
+    src/agent/gitwatch.cpp
+    src/agent/push.cpp
+    src/agent/jobs.cpp
+    src/agent/watch.cpp)
+set(AGENT_TEST_SOURCES
+    unittests/test_agent_posix.cpp
+    unittests/test_agent_folder.cpp
+    unittests/test_agent_watch.cpp
+    unittests/test_agent_git.cpp
+    unittests/test_remote_link.cpp)
