@@ -751,7 +751,8 @@ namespace CodeToolsVsix
         }
         for (const dbg::StackFrame& frame : report.stack)
         {
-            if (frame.index == report.selectedFrame)
+            // While it runs, the stack is still the last stop's.
+            if (report.state == dbg::SessionState::Paused && frame.index == report.selectedFrame)
             {
                 status += "  |  => " + frame.module + "!" + frame.function + "  " + locationText(frame.where);
             }

@@ -1,6 +1,8 @@
 // The debug dock's models and DebugPanels, headless (no window).
 #include "../extension/NativeEditControls/DebugPanels.h"
 
+#include <newui/utils.h>
+
 #include <gtest/gtest.h>
 
 #include <fstream>
@@ -217,5 +219,18 @@ TEST(DebugPanels, HasTheFiveTabsAndTakesAReport) {
     panels.update(reports.back());   // must not throw or recurse into selectFrame
     EXPECT_EQ(c.selectedFrame(), 0u);
     panels.setConsole("hello");
+
+    auto* status = dynamic_cast<newui::TextField*>(panels.view()->findView("debugStatus"));
+    ASSERT_NE(status, nullptr);
+    const std::string paused = newui::utf16ToUtf8(status->text());
+    EXPECT_EQ(paused.find("Paused"), 0u) << paused;
+    EXPECT_NE(paused.find("compute  target.cpp:" + std::to_string(lineOf("MARK_LOCALS"))), std::string::npos) << paused;
+    // The stack stays while it runs; where it last stopped isn't where it is.
+    DebugController::Report running = reports.back();
+    running.state = dbg::SessionState::Running;
+    running.newStop = false;
+    ASSERT_FALSE(running.stack.empty());
+    panels.update(running);
+    EXPECT_EQ(newui::utf16ToUtf8(status->text()), "Running");
     c.stop();
 }

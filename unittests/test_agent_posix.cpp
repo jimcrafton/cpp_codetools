@@ -89,12 +89,17 @@ TEST(PosixProcess, WhatCannotStartIsAnError) {
 }
 
 TEST(PosixProcess, KillEndsWhatItStartedAndWhatLeftTheGroup) {
+#ifdef __APPLE__
+    constexpr const char* kSetsid = "perl -e 'use POSIX; POSIX::setsid(); exec @ARGV'";   // a Mac has no such program
+#else
+    constexpr const char* kSetsid = "setsid";
+#endif
     Lines lines;
     Process process;
     std::string error;
     int code = 0;
     // The second one is in a session of its own, and its parent is gone.
-    ASSERT_TRUE(process.start(shell("sleep 1000 & echo $!; (setsid sh -c 'echo $$; exec sleep 1000' &); sleep 1000"), lines.handler(), [&code](int c) { code = c; }, error)) << error;
+    ASSERT_TRUE(process.start(shell("sleep 1000 & echo $!; (" + std::string(kSetsid) + " sh -c 'echo $$; exec sleep 1000' &); sleep 1000"), lines.handler(), [&code](int c) { code = c; }, error)) << error;
     const pid_t child = std::atoi(lines.wait(0).c_str());
     const pid_t away = std::atoi(lines.wait(1).c_str());
     ASSERT_GT(child, 0);

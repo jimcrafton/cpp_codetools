@@ -471,6 +471,11 @@ and 20 deletions; 6a to 6d first, git on the host (6e) after them.
 - **Not tested:** a Mac (`LOCAL_PEERPID` is written, never compiled), a real network, a home folder on a network drive (it may not allow sockets: nothing can be asked then).
 - Tests: `agent_tests` (`AgentGit`), `remote_tests` (`RemoteGit`: a push over ssh with a passphrase, and that nothing the repository names runs), a GUI test.
 
+**The agent on a Mac (2027-01-01):** compiled for arm64 for the first time, with zig from Windows (`-target aarch64-macos.13.0`); one line didn't compile.
+`agent_tests` pass on a Mac with macOS 26.7 (watching is by looking every few seconds there, and `contains()` knows only the process group). The program isn't part
+of the build: it is put into `<bin>/agents` as `codetools_agent-macos-arm64` by hand, and has to be made again whenever the agent changes. Not tried: the IDE's
+features against a Mac, its debugger.
+
 ## Security (extends `ide-mcp-security.md`)
 
 - Hosts live in the **user's** settings, never in the project's folder. Opening a project must not cause a connection; the first connection per project asks, and says that a helper program will be installed.

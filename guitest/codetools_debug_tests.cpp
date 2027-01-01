@@ -140,7 +140,7 @@ TEST(CodetoolsDebugGui, F9F5F11F10StopOnTheFixturesLinesWithAFullStack) {
     for (int i = 0; i < 4 && status(app).find("target.cpp:" + std::to_string(sumLine)) == std::string::npos; ++i) {
         const std::string before = status(app);
         app.key(VK_F10);
-        // Stopped on the next line: in between it says Running with the old line, and another F10 then could step twice.
+        // Stopped on the next line: in between it only says Running, and another F10 then could step twice.
         waitFor(std::chrono::seconds(10), [&]() {
             const std::string now = status(app);
             return now != before && now.find("Paused") == 0 && now.find("  target.cpp:") != std::string::npos;
