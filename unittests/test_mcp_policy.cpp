@@ -142,6 +142,13 @@ TEST(McpPolicy, CreatingFilesTargetsAndProjects) {
     EXPECT_TRUE(McpPolicy::alwaysAsks("new_project"));
 }
 
+TEST(McpPolicy, ProfilesAreOnlyRead) {
+    for (const char* tool : {"profile_list", "profile_report"}) {
+        EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::ReadOnly) << tool;
+        EXPECT_FALSE(McpPolicy::asksFirst(tool)) << tool;
+    }
+}
+
 TEST(McpPolicy, GitReadsAndOnlyACommitAsks) {
     for (const char* tool : {"git_status", "git_diff", "git_log", "git_blame"}) {
         EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::ReadOnly) << tool;

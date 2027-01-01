@@ -37,6 +37,7 @@ for p in codetools.problems():
 | `find_in_files(text, files="", match_case=False, whole_word=False, regex=False, limit=200, timeout=120)` | Text in the folder's files, unsaved edits included (a dict, as `search_files` gives it) |
 | `rename(path, new_name, line=0, column=0, name="", wait=30, timeout=120)` | Renames it everywhere under the open folder, one undo step; waits for the compile check |
 | `git.status()`, `git.diff(path=None, staged=False)`, `git.log(path=None, count=20)`, `git.blame(path, line)`, `git.commit(message, all=False)` | git in the open folder, on saved files. `diff` returns text, `log` a list, the rest a dict as the `git_*` MCP tools give it. `commit` asks nothing |
+| `profile_list()`, `profile_report(profile="", function="", start=None, end=None, system=False, rows=20)` | The CPU profiles kept for the folder, newest first, and where the time went in one (a dict, as `profile_report` gives it): the newest one's functions, files and loops, or one function's callers, calls, lines and loops. `start` and `end` in seconds. Recording is the user's |
 | `edit_classes(operations, wait=30)` | Class edits, all or nothing: the operations are `class_edit`'s (`ide/McpTools.cpp`) |
 | `edit_diagram(path, operations)` | Changes a `.ctdiagram`; the operations are `diagram_edit`'s |
 | `designer_*` | The design in a Designer tab (below) |
@@ -178,5 +179,5 @@ editors, not the disk: a CMake file edited while closed opens with its old text,
 
 The module calls `include/scripting/idehosts.h`; `ide/hosts/` implements it, and the MCP handlers in `ide/Mcp*.cpp` call the
 same interfaces. To add an operation: a method on a host, its implementation in `ide/hosts/`, then the MCP handler and the binding
-(`src/scripting/scriptide.cpp`, `scriptproject.cpp`, `scriptcreate.cpp`, `scriptevents.cpp`, `scriptdesigner.cpp`, `scriptdebugger.cpp`). An edit also calls `ScriptUndoHost`. Run `scripting_tests` with
+(`src/scripting/scriptide.cpp`, `scriptproject.cpp`, `scriptcreate.cpp`, `scriptevents.cpp`, `scriptdesigner.cpp`, `scriptdebugger.cpp`, `scriptprofile.cpp`). An edit also calls `ScriptUndoHost`. Run `scripting_tests` with
 `CODETOOLS_UPDATE_PYTHON_API=1` and read the snapshot's diff, and update this page.

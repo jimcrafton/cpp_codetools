@@ -94,6 +94,9 @@ struct Relation {
 };
 std::vector<Relation> callersOf(const CallTree& tree, const Totals& totals, std::uint32_t function);
 std::vector<Relation> calleesOf(const CallTree& tree, const Totals& totals, std::uint32_t function);
+// The same for functions looked at as one, such as the instances of a template.
+std::vector<Relation> callersOf(const CallTree& tree, const Totals& totals, const std::vector<std::uint32_t>& functions);
+std::vector<Relation> calleesOf(const CallTree& tree, const Totals& totals, const std::vector<std::uint32_t>& functions);
 
 // One thread's samples over the whole profile's time.
 struct Lane {

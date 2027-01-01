@@ -961,7 +961,7 @@ namespace codetools
         }
         // One short line per call: the tool and what it acts on.
         std::string subject;
-        for (const char* key : {"path", "id", "exe", "file", "expression", "name"})
+        for (const char* key : {"path", "id", "exe", "file", "expression", "name", "function", "profile"})
         {
             if (subject.empty())
             {
@@ -993,7 +993,7 @@ namespace codetools
             return mcp::errorResult(refused);
         }
         OutputController::append(who + name + (subject.empty() ? "" : " " + subject));
-        if (name == "find_references" || name == "rename_symbol" || name == "workspace_symbols" || name == "search_files" || name.rfind("git_", 0) == 0)
+        if (name == "find_references" || name == "rename_symbol" || name == "workspace_symbols" || name == "search_files" || name.rfind("git_", 0) == 0 || name.rfind("profile_", 0) == 0)
         {
             return finishSymbols(name, args, callGuarded(name, args));
         }
@@ -1182,6 +1182,10 @@ namespace codetools
             if (name.rfind("git_", 0) == 0)
             {
                 return startGit(name, args);
+            }
+            if (name == "profile_list" || name == "profile_report")
+            {
+                return startProfileQuery(name, args);
             }
             if (name == "diagram_edit")
             {

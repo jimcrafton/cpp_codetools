@@ -27,6 +27,11 @@ namespace codetools
         Unknown    // the PDB doesn't say what was compiled
     };
 
+    // A profile can come from anyone, and name any path: one on a share (or a link to one) would send the user's Windows sign-in there, so
+    // only files on a drive are looked at (docs/ide-mcp-security.md).
+    bool mayRead(const std::filesystem::path& file);
+    std::optional<std::string> readSource(const std::string& path);   // its bytes; nullopt also when it may not be read
+
     // Reads the file as it is on disk.
     SourceState sourceState(const profile::Profile::SourceFile& file);
 

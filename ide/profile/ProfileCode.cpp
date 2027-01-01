@@ -375,7 +375,7 @@ namespace codetools
             const bool here = std::any_of(lines.begin(), lines.end(), [&loop](std::size_t line) { return loop.extent.line <= line && line <= loop.extent.endLine; });
             if (here && static_cast<double>(loop.samples.total) >= kLeastHeat * static_cast<double>(samples))
             {
-                made.push_back({ loop.extent.line, loop.extent.endLine, loop.samples.total, {} });
+                made.push_back({ loop.extent.line, loop.extent.endLine, loop.samples.total, {}, loop.samples.own });
             }
         }
         std::size_t line = 1;   // `made` is in file order

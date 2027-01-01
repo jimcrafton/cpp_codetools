@@ -17,7 +17,6 @@
 #include <newui/utils.h>
 
 #include <algorithm>
-#include <fstream>
 #include <iterator>
 #include <set>
 
@@ -31,9 +30,9 @@ namespace codetools
         // As it is on disk.
         std::optional<std::wstring> textOnDisk(const std::string& path)
         {
-            std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+            const std::optional<std::string> bytes = readSource(path);
             std::wstring text;
-            if (!in || !git::textOf(std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()), text))
+            if (!bytes || !git::textOf(*bytes, text))
             {
                 return std::nullopt;
             }
@@ -132,19 +131,16 @@ namespace codetools
         return std::make_pair(editor->textControl()->model().snapshot(), editor->editVersion());
     }
 
-    std::map<std::uint32_t, newui::text::PieceTree> ProfileCodeController::textsInEditors(const Tracked& tracked) const
+    std::vector<std::pair<std::string, newui::text::PieceTree>> ProfileCodeController::textsInEditors() const
     {
-        std::map<std::uint32_t, newui::text::PieceTree> texts;
+        std::vector<std::pair<std::string, newui::text::PieceTree>> texts;
         const auto add = [&](CodeToolsVsix::NativeEditor* editor, const std::wstring& path) {
             auto* cpp = dynamic_cast<CppEditor*>(editor);
             if (cpp == nullptr || cpp->textControl() == nullptr)
             {
                 return;
             }
-            for (const std::uint32_t file : tracked.files.find(newui::wideToUtf8(path)))
-            {
-                texts.insert_or_assign(file, cpp->textControl()->model().snapshot());
-            }
+            texts.emplace_back(newui::wideToUtf8(path), cpp->textControl()->model().snapshot());
         };
         const CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
         for (std::size_t i = 0; i < tabs.count(); ++i)
@@ -154,6 +150,19 @@ namespace codetools
         for (std::size_t i = 0; i < tabs.hiddenCount(); ++i)
         {
             add(tabs.hiddenEditorAt(i), tabs.hiddenPathAt(i));
+        }
+        return texts;
+    }
+
+    std::map<std::uint32_t, newui::text::PieceTree> ProfileCodeController::textsInEditors(const Tracked& tracked) const
+    {
+        std::map<std::uint32_t, newui::text::PieceTree> texts;
+        for (const auto& [path, text] : textsInEditors())
+        {
+            for (const std::uint32_t file : tracked.files.find(path))
+            {
+                texts.insert_or_assign(file, text);
+            }
         }
         return texts;
     }
@@ -269,8 +278,7 @@ namespace codetools
             // The text the index read: the file's, or that of its editor; nullopt when it is neither any more.
             const auto textRead = [&](std::uint32_t file) -> std::optional<std::wstring> {
                 const std::string& path = profile->files[file].path;
-                std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
-                const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                const std::string bytes = readSource(path).value_or(std::string());
                 std::wstring text;
                 if (index->readText(path, bytes))
                 {
@@ -413,7 +421,7 @@ namespace codetools
         {
             wanted.version = text->second + 1;
         }
-        else
+        else if (mayRead(std::filesystem::u8path(path)))
         {
             std::error_code ec;
             wanted.written = std::filesystem::last_write_time(std::filesystem::u8path(path), ec);

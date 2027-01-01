@@ -247,6 +247,21 @@ TEST(ProfileAggregate, AgreesWithWalkingEveryStack) {
                         EXPECT_EQ(pairs[pair].total, pair == 1 ? 0u : slow.total[pair]);
                     }
                 }
+                if (!hide) {   // the callers of the first two looked at as one, as if they were one
+                    Profile joined = profile;
+                    for (Profile::Frame& frame : joined.frames) {
+                        frame.function = frame.function == 1 ? 0 : frame.function;
+                    }
+                    const CallTree joinedTree(joined, options);
+                    const Totals joinedTotals = *aggregate(joined, joinedTree, selection);
+                    const auto others = [](Counts counts) {
+                        counts.erase(0);
+                        counts.erase(1);
+                        return counts;
+                    };
+                    EXPECT_EQ(others(countsOf(callersOf(tree, totals, {0, 1}))), others(countsOf(callersOf(joinedTree, joinedTotals, 0))));
+                    EXPECT_EQ(others(countsOf(calleesOf(tree, totals, {0, 1}))), others(countsOf(calleesOf(joinedTree, joinedTotals, 0))));
+                }
                 for (std::uint32_t function = 0; function < functions; ++function) {
                     Counts callers;
                     Counts callees;

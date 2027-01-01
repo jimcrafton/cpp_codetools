@@ -1039,6 +1039,50 @@ TEST(CodetoolsProfileTabGui, TheCodeMapByMouseAndKeys) {
     ASSERT_TRUE(app.closeWindow());
 }
 
+// What Claude reads: the kept profiles, and where the time went in one, without a tab for it.
+TEST(CodetoolsProfileMcp, ClaudeReadsWhereTheTimeWent) {
+    ProfileProject project;
+    project.write("loops.cpp", "int work(int);\nint loops() {\n    int sum = 0;\n    for (int i = 0; i < 9; ++i) {\n        sum += work(i);\n    }\n    return sum;\n}\n");
+    storeLoops(project);
+    project.write("damaged.ctprofile", "hello");
+    std::vector<std::string> arguments = project.arguments();
+    const std::string pipe = "\\\\.\\pipe\\codetools-guitest-report-" + std::to_string(::GetCurrentProcessId());
+    arguments.back() = pipe;
+    guitest::App app(CODETOOLS_EXE, arguments);
+    guitest::McpClient client(pipe);
+    const auto call = [&](const char* tool, const std::string& args = "{}") { return mcp::toJsonText(client.call(tool, args)); };
+    const auto has = [](const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; };
+    EXPECT_TRUE(has(call("profile_list"), "\"profiles\":[]")) << call("profile_list");
+    EXPECT_TRUE(has(call("profile_report"), "no profile is kept")) << call("profile_report");
+
+    // One that is kept is the default. Another one is named.
+    fs::path state;
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        for (const fs::directory_entry& entry : fs::directory_iterator(project.project().parent_path() / "workspaces")) {
+            state = entry.path();
+        }
+        return !state.empty();
+    }));
+    fs::create_directories(state / "profiles");
+    fs::copy_file(project.project() / "loops.ctprofile", state / "profiles" / "2026-12-30 14-05-09 tiny.ctprofile");
+    const std::string list = call("profile_list");
+    EXPECT_TRUE(has(list, "2026-12-30 14-05-09 tiny") && has(list, "\"samples\":100") && has(list, "tiny.exe")) << list;
+    const std::string report = call("profile_report");
+    EXPECT_TRUE(has(report, "\"name\":\"loops\"") && has(report, "\"line\":4") && has(report, "\"self\":90") && has(report, "for (int i = 0; i < 9; ++i) {")) << report;
+    EXPECT_EQ(selectedTab(app).find(".ctprofile"), std::string::npos) << "no tab was opened";
+
+    // What is typed counts.
+    client.call("edit_document", "{\"path\":\"" + (project.project() / "loops.cpp").generic_string() + "\",\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":1,\"newText\":\"// one\\n\"}");
+    const std::string one = call("profile_report", R"({"profile":"loops.ctprofile","function":"loops"})");
+    EXPECT_TRUE(has(one, "\"line\":6") && has(one, "sum += work(i);") && has(one, "\"line\":5,\"endLine\":7")) << one;
+
+    // What can't be had.
+    EXPECT_TRUE(has(call("profile_report", R"({"function":"nowhere"})"), "no function called nowhere"));
+    EXPECT_TRUE(has(call("profile_report", R"({"profile":"damaged.ctprofile"})"), "\"ok\":false"));
+    EXPECT_TRUE(has(call("profile_report", R"({"profile":"..\\settings.json5"})"), "no such profile"));
+    EXPECT_TRUE(has(call("profile_report", R"({"profile":"\\\\localhost\\C$\\a.ctprofile"})"), "network share"));
+}
+
 TEST(CodetoolsProfileMcp, AStoredProfileOpensAsATab) {
     ProfileProject project;
     storeProfile(project);

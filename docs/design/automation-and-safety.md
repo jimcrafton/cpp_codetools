@@ -15,7 +15,7 @@ implementation and differ in what they may do.
 ## Host interfaces
 
 `include/scripting/idehosts.h` declares one abstract class per area (documents, build, CMake, classes, symbols, git, Designer, debugger,
-creating, terminal, ...) with plain data in and out. `ide/hosts/` implements them. MCP handlers and Python bindings translate and call.
+creating, terminal, profiles, ...) with plain data in and out. `ide/hosts/` implements them. MCP handlers and Python bindings translate and call.
 
 - A host method does the operation and throws `HostError` with a message meant for the user.
 - **Who may call it is not the host's business.** Policy and questions belong to `McpController`. Python has the user's own rights, except on remote hosts

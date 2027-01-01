@@ -88,7 +88,7 @@ Choose how much clients may do under **Options > Claude > MCP Server**:
 
 | Policy | Allows |
 |---|---|
-| Read-only | Looking: files, problems, symbols, git status |
+| Read-only | Looking: files, problems, symbols, git status, CPU profiles |
 | Standard (default) | Also editing, building, debugging, and commands marked safe |
 | Full | Also every other command, except the few that only you can run |
 

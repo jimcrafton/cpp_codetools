@@ -59,6 +59,8 @@ namespace codetools
         std::string costOf(const std::string& usr) const;
         // `line` of a file of `profile`, a path, as it was compiled: opens it where that line is now, or says why it can't.
         void open(const std::wstring& profile, const profile::Profile::SourceFile& file, std::size_t line);
+        // The C++ texts in the editors, tabs or hidden, by path.
+        std::vector<std::pair<std::string, newui::text::PieceTree>> textsInEditors() const;
 
     protected:
         void beforeDestruction() override;
@@ -124,7 +126,7 @@ namespace codetools
         // The editor's, if its tab is still there with that profile.
         Tracked* trackedAt(ProfileEditor* editor, const std::shared_ptr<const profile::Profile>& profile);
         static constexpr int kMostBehind = 5;   // after so many, what can be told is taken
-        // The texts in the editors, tabs or hidden, of files of the profile: by Profile::files.
+        // Those of files of the profile: by Profile::files.
         std::map<std::uint32_t, newui::text::PieceTree> textsInEditors(const Tracked& tracked) const;
         // The text of a file in its editor; nullopt when none is open.
         std::optional<std::pair<newui::text::PieceTree, std::uint64_t>> textInEditor(const std::string& path) const;   // and its version

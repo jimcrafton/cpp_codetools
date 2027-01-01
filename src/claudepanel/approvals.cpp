@@ -39,7 +39,8 @@ Approvals::Decision Approvals::decide(const Request& request) {
                      "diagram_edit", "find_references", "rename_symbol", "workspace_symbols",
                      "search_files", "run_script", "script_status", "script_cancel", "new_file",
                      "add_target", "new_project", "project_templates", "terminal_run",
-                     "terminal_output", "terminal_cancel", "git_status", "git_diff", "git_log", "git_blame", "git_commit"})) {
+                     "terminal_output", "terminal_cancel", "git_status", "git_diff", "git_log", "git_blame", "git_commit",
+                     "profile_list", "profile_report"})) {
         return {Rule::Allow, {}, {}};
     }
     if (among(tool, {"build_select", "build_configure", "build_run"})) {

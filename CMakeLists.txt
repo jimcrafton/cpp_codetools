@@ -667,6 +667,7 @@ if(CPPTOOLS_SCRIPTING)
         src/scripting/scriptevents.cpp
         src/scripting/scriptide.cpp
         src/scripting/scriptmodule.cpp
+        src/scripting/scriptprofile.cpp
         src/scripting/scriptproject.cpp
         src/scripting/scriptmoduleinternal.h
         include/scripting/idehosts.h
@@ -1082,6 +1083,7 @@ add_executable(codetools
     ide/profile/ProfileModel.cpp
     ide/profile/ProfilePaint.cpp
     ide/profile/ProfileRecorder.cpp
+    ide/profile/ProfileReport.cpp
     ide/profile/ProfileSource.cpp
     ide/profile/ProfileStore.cpp
     ide/profile/ProfileTimeline.cpp
@@ -1141,6 +1143,7 @@ add_executable(codetools
     ide/hosts/DocumentLookup.cpp
     ide/hosts/ShellHostsController.cpp
     ide/hosts/GitHostController.cpp
+    ide/hosts/ProfileHostController.cpp
     ide/hosts/SymbolHostController.cpp
     ide/hosts/TerminalHostController.cpp
     ide/hosts/TextEdits.cpp

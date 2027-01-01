@@ -78,6 +78,29 @@ namespace codetools
         return b.finish();
     }
 
+    mcp::JsonReply McpController::startProfileQuery(const std::string& name, const json5::value& args)
+    {
+        scripting::ProfileQuery query;
+        if (name == "profile_report")
+        {
+            query.kind = scripting::ProfileQuery::Kind::Report;
+            query.profile = argString(args, "profile");
+            query.function = argString(args, "function");
+            const auto seconds = [&args](const char* key) {
+                const json5::value value = mcp::jget(args, key);
+                return value.is_number() ? std::optional<double>(value.get<double>()) : std::nullopt;
+            };
+            query.fromSeconds = seconds("fromSeconds");
+            query.toSeconds = seconds("toSeconds");
+            query.system = argBool(args, "system", false);
+            const long long rows = argInt(args, "rows", 0);
+            query.rows = rows > 0 ? static_cast<std::size_t>(rows) : query.rows;
+        }
+        mcp::ResultBuilder b;
+        b.num("queryId", static_cast<double>(context_->hosts.profiles->startProfileQuery(query)));
+        return b.finish();
+    }
+
     void McpController::checkCommit(PermissionRequest& request, const json5::value& args)
     {
         const std::string message = argString(args, "message");
@@ -136,8 +159,10 @@ namespace codetools
         const auto id = static_cast<unsigned long long>(idValue.get<double>());
         const mcp::ClientProcess* client = mcp::PipeServer::callingClient();
         const bool git = name.rfind("git_", 0) == 0;
-        const auto look = [this, answer, id, git, name, caller = callerName(), pid = client != nullptr ? client->pid : 0ul]() {
-            if (git ? !context_->hosts.git->gitReady(id) : !context_->hosts.symbols->symbolReady(id))
+        const bool profile = name.rfind("profile_", 0) == 0;
+        const auto look = [this, answer, id, git, profile, name, caller = callerName(), pid = client != nullptr ? client->pid : 0ul]() {
+            const scripting::IdeHosts& hosts = context_->hosts;
+            if (!(git ? hosts.git->gitReady(id) : profile ? hosts.profiles->profileReady(id) : hosts.symbols->symbolReady(id)))
             {
                 return;
             }
@@ -146,7 +171,10 @@ namespace codetools
             inToolCall_ = true;
             try
             {
-                answer->text = git ? context_->hosts.git->gitAnswer(id) : name == "rename_symbol" ? mcp::toJsonText(renameAnswer(id)) : context_->hosts.symbols->answer(id);
+                answer->text = git                       ? hosts.git->gitAnswer(id)
+                               : profile                 ? hosts.profiles->profileAnswer(id)
+                               : name == "rename_symbol" ? mcp::toJsonText(renameAnswer(id))
+                                                         : hosts.symbols->answer(id);
             }
             catch (const std::exception& e)
             {
@@ -171,6 +199,10 @@ namespace codetools
                 if (git)
                 {
                     return mcp::errorResult("git was still running after " + std::to_string(kSymbolWaitSeconds) + " seconds");
+                }
+                if (profile)
+                {
+                    return mcp::errorResult("the profile was still being counted after " + std::to_string(kSymbolWaitSeconds) + " seconds");
                 }
                 return mcp::errorResult("the search was still running after " + std::to_string(kSymbolWaitSeconds) + " seconds; nothing was changed");
             }

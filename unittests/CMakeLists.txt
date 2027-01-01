@@ -204,6 +204,7 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_profile_recorder.cpp ../ide/profile/ProfileRecorder.cpp ../ide/profile/ProfileStore.cpp
     test_profile_layout.cpp test_profile_model.cpp ../ide/profile/ProfileModel.cpp ../ide/profile/ProfileSource.cpp ../ide/profile/ProfileLayout.cpp
     test_profile_code.cpp ../ide/profile/ProfileCode.cpp ../ide/profile/ProfileHeat.cpp
+    test_profile_report.cpp ../ide/profile/ProfileReport.cpp
     test_profiling_build.cpp ../ide/profile/ProfilingBuild.cpp ../src/dbg/codeview.cpp
     test_program_usage_model.cpp ../ide/profile/ProgramUsageModel.cpp ../ide/profile/UsageText.cpp
     test_file_search.cpp ../ide/FileSearch.cpp

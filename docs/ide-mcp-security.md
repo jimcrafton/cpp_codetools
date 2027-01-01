@@ -325,6 +325,15 @@ What one Allow covers (2026-12-24):
   nothing is committed. A file's content may still change between the two.
 - No tool fetches, pulls, pushes, discards, or switches branches, and `run_command` refuses those commands: they are the user's.
 
+**Profiles (2026-12-31).**
+- `profile_list` and `profile_report` are read-only. They read the profiles kept for the open folder and `.ctprofile` files in it
+  (`McpPolicy::resolvesUnder`); any other path is refused, not asked about. `profile` is in the path table.
+- **A `.ctprofile` can come from anyone and names any source path it likes.** `profile_report` reads and shows source text only of files in the open
+  folder; of others it gives the line as it was compiled and says why.
+- **The IDE itself reads a profile's sources from a drive only** (`mayRead`, links followed): a share, device path or relative path counts as missing. Before, opening
+  a profile that named `\\server\...` would have sent the user's Windows sign-in to that host.
+- Function names, paths and source text are data from files; the tool's description says so to the client.
+
 **Commands (2026-12-24, feature 38 TM-3).** `terminal_run` runs a command line in the Terminal panel's "Claude" tab. It asks at
 every level, full included (`McpPolicy::alwaysAsks`), on the IDE's bar: the whole command, the profile and the folder, with
 invisible and look-alike characters written as `<U+XXXX>`. A command too long to show whole is refused, not cut. The panel's

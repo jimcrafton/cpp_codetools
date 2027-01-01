@@ -73,6 +73,9 @@ of the text. Which profile that is comes from `ProfileCodeController`, which als
 `CppLanguageController::onDescribing` with what a declaration cost, and opens a profile's lines (`DocumentsController::onOpenProfiled`). The counting is in
 `ProfileCode`. Which marks a file gets and what their tooltip says is in `ProfileHeat`, which needs no window.
 
+What Claude and Python read of a profile is made by `ProfileReport`, also without a window, from the file and not from a tab. `ProfileHostController` finds the
+file, hands it the editors' texts, and runs it on a thread.
+
 Diff, history and merge views are tabs too. A *hidden buffer* is an editor without a tab: an edit that touches many closed files
 keeps the extra ones there, unsaved, until the user saves or reviews them.
 

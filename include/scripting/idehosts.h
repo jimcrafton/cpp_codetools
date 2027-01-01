@@ -687,6 +687,34 @@ namespace scripting
         virtual void cancelCommand(unsigned long long id) = 0;
     };
 
+    struct ProfileQuery
+    {
+        enum class Kind
+        {
+            List,
+            Report
+        };
+        Kind kind = Kind::List;
+        // Report
+        std::string profile;                // a name from the list, or a .ctprofile in the open folder; empty: the newest kept one
+        std::string function;               // empty: the whole program
+        std::optional<double> fromSeconds;  // a part of the recording
+        std::optional<double> toSeconds;
+        bool system = false;                // system code on its own, not as time of what called it
+        std::size_t rows = 20;              // of each list
+    };
+
+    // The CPU profiles of the open folder. A question is asked, then waited for off the main thread with profileReady().
+    class ProfileHost
+    {
+    public:
+        virtual ~ProfileHost() = default;
+        virtual unsigned long long startProfileQuery(const ProfileQuery& query) = 0;
+        virtual bool profileReady(unsigned long long id) = 0;
+        // The answer, once: a JSON object, as the profile_* tool's.
+        virtual std::string profileAnswer(unsigned long long id) = 0;
+    };
+
     // The IDE's hosts; whoever fills this in keeps them alive while it is used.
     struct IdeHosts
     {
@@ -705,6 +733,7 @@ namespace scripting
         DebuggerHost* debugger = nullptr;
         CreateHost* create = nullptr;
         TerminalHost* terminal = nullptr;
+        ProfileHost* profiles = nullptr;
     };
 
     // What the `codetools` module's calls go to; {} takes them away again (a script's calls then raise codetools.Error).

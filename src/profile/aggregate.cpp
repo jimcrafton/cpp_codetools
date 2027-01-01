@@ -64,20 +64,21 @@ void addLines(const Profile& profile, const std::vector<std::size_t>& byFrame, s
     }
 }
 
-// The caller of `node` calls its function further up in the same stack too.
-bool calledAbove(const std::vector<CallTree::Node>& nodes, std::uint32_t node) {
-    const std::uint32_t function = nodes[node].function;
-    const std::uint32_t caller = nodes[nodes[node].caller].function;
-    for (std::uint32_t at = nodes[node].caller; nodes[at].caller != Profile::kNone; at = nodes[at].caller) {
-        if (nodes[at].function == function && nodes[nodes[at].caller].function == caller) {
-            return true;
-        }
-    }
-    return false;
-}
-
-std::vector<Relation> relations(const CallTree& tree, const Totals& totals, std::uint32_t function, bool callers) {
+// `functions` taken as one.
+std::vector<Relation> relations(const CallTree& tree, const Totals& totals, const std::vector<std::uint32_t>& functions, bool callers) {
     const std::vector<CallTree::Node>& nodes = tree.nodes();
+    const auto among = [&functions](std::uint32_t function) { return std::find(functions.begin(), functions.end(), function) != functions.end(); };
+    // The same one called, or was called by, one of them further up already.
+    const auto before = [&](std::uint32_t node) {
+        const std::uint32_t other = callers ? nodes[nodes[node].caller].function : nodes[node].function;
+        for (std::uint32_t at = nodes[node].caller; nodes[at].caller != Profile::kNone; at = nodes[at].caller) {
+            const std::uint32_t caller = nodes[nodes[at].caller].function;
+            if (callers ? caller == other && among(nodes[at].function) : nodes[at].function == other && among(caller)) {
+                return true;
+            }
+        }
+        return false;
+    };
     std::unordered_map<std::uint32_t, std::size_t> samples;
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         const CallTree::Node& node = nodes[i];
@@ -85,7 +86,7 @@ std::vector<Relation> relations(const CallTree& tree, const Totals& totals, std:
             continue;
         }
         const std::uint32_t caller = nodes[node.caller].function;
-        if ((callers ? node.function : caller) != function || (node.again && calledAbove(nodes, static_cast<std::uint32_t>(i)))) {
+        if (!among(callers ? node.function : caller) || ((node.again || functions.size() > 1) && before(static_cast<std::uint32_t>(i)))) {
             continue;
         }
         samples[callers ? caller : node.function] += totals.total[i];
@@ -276,11 +277,19 @@ std::optional<std::vector<GroupSamples>> samplesOf(const Profile& profile, const
 }
 
 std::vector<Relation> callersOf(const CallTree& tree, const Totals& totals, std::uint32_t function) {
-    return relations(tree, totals, function, true);
+    return relations(tree, totals, {function}, true);
 }
 
 std::vector<Relation> calleesOf(const CallTree& tree, const Totals& totals, std::uint32_t function) {
-    return relations(tree, totals, function, false);
+    return relations(tree, totals, {function}, false);
+}
+
+std::vector<Relation> callersOf(const CallTree& tree, const Totals& totals, const std::vector<std::uint32_t>& functions) {
+    return relations(tree, totals, functions, true);
+}
+
+std::vector<Relation> calleesOf(const CallTree& tree, const Totals& totals, const std::vector<std::uint32_t>& functions) {
+    return relations(tree, totals, functions, false);
 }
 
 std::uint64_t lengthOf(const Profile& profile) {

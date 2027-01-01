@@ -441,6 +441,15 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 - **Hot loops** are those of the picked function, where they are now; for a template, all its instances together. **Go to Source** and a double-click go to where the line is now, unsaved edits included; for a changed line, to where it was, and the status bar says so.
 - **Hover:** the share includes inlined code, so it can be more than the row in the tab, which counts that in the caller. Constructors say nothing: a name there means the class.
 
+### As built (PF-4, 2026-12-31)
+
+- **Reading** (part 1): `profile_list` and `profile_report`, and the same two in Python, through `scripting::ProfileHost` (`ide/hosts/ProfileHostController`). The report is made by `ide/profile/ProfileReport` from the `.ctprofile`; no tab is opened.
+- **Inlined functions are on their own** in a report, so its numbers can differ from the tab's function list, which counts them in the caller. Lines and loops agree with the heat in the editor.
+- **Instances of a template** are one row by name alone (module, and the name without its arguments): the project index isn't needed. Overloaded templates of one name are one row too.
+- **Loops are sorted by their own time**, since a program's main loop has nearly all of the total. Looked for in the 20 hottest files by own and by total time.
+- **Lines are those of now**, unsaved edits included. A changed one has `compiledLine` and `lineNow` instead.
+- On the two recordings a report has about 10 KB and takes 0.8 s with reading (Debug build), 0.02 s for the next question.
+
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.
 
 ### As built (code map, 2026-12-31)

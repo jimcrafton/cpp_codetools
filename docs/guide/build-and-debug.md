@@ -131,6 +131,9 @@ one; Visual Studio opens it.
 
 This needs Visual Studio with its C++ tools and profiling tools on this computer (tested with 2026). Only you can start it: Claude and other MCP clients can't.
 
+Claude can read the kept profiles, though: ask it "why is this slow?" after recording one. It sees the hottest functions, files and loops, and the lines
+of a function with their source text, without a Profile tab being open.
+
 ## Make an installer
 
 1. Set the path to `winstaller.exe` in Options.

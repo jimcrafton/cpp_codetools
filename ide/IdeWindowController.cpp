@@ -53,6 +53,7 @@
 #include "hosts/DocumentHostController.h"
 #include "hosts/ShellHostsController.h"
 #include "hosts/GitHostController.h"
+#include "hosts/ProfileHostController.h"
 #include "hosts/SymbolHostController.h"
 #include "hosts/TerminalHostController.h"
 #include "scripting/ScriptingController.h"
@@ -365,6 +366,7 @@ namespace codetools
         context_.hosts.designer = designerHost;
         context_.hosts.debugger = debuggerHost;
         context_.hosts.create = createHost;
+        context_.hosts.profiles = root.createOwned<ProfileHostController>(*profiler_, *profiledCode_, *explorer_, *git_);
         context_.hosts.terminal = root.createOwned<TerminalHostController>(*terminal_, *explorer_, *build_);
         if (!options_.claudeSidecar.empty())
         {

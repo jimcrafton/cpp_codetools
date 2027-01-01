@@ -299,6 +299,7 @@ namespace codetools
         mcp::JsonReply startSymbols(const std::string& name, const json5::value& args);
         // git_* (McpSymbolTools.cpp): started and waited for as the searches are.
         mcp::JsonReply startGit(const std::string& name, const json5::value& args);
+        mcp::JsonReply startProfileQuery(const std::string& name, const json5::value& args);   // profile_list and profile_report, as those
         void checkCommit(PermissionRequest& request, const json5::value& args);
         mcp::JsonReply finishSymbols(const std::string& name, const json5::value& args, mcp::JsonReply started);
         mcp::JsonReply renameAnswer(unsigned long long id);

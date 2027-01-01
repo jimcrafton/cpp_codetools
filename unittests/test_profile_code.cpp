@@ -157,6 +157,23 @@ TEST(ProfileSourceTest, TheCompiledTextIsFoundOnDiskKeptOrCommitted) {
     EXPECT_FALSE(compiledSource(committed, places)) << "not a commit's id";
 }
 
+// A share gets the user's Windows sign-in, so a profile that names one must not make us look there.
+TEST(ProfileSourceTest, OnlyFilesOnADriveAreRead) {
+    TempFolder folder("drive");
+    folder.write("a.cpp", "int a;\n");
+    const std::string here = (folder.path() / "a.cpp").u8string();
+    EXPECT_EQ(readSource(here), "int a;\n");
+    EXPECT_TRUE(mayRead(here));
+    LineCounts counts;
+    for (const char* path : {"\\\\localhost\\C$\\a.cpp", "//localhost/C$/a.cpp", "\\\\?\\UNC\\localhost\\C$\\a.cpp", "\\\\.\\pipe\\a", "a.cpp", ""}) {
+        EXPECT_FALSE(mayRead(std::filesystem::u8path(path))) << path;
+        EXPECT_EQ(readSource(path), std::nullopt) << path;
+        EXPECT_EQ(counts.of(path), std::nullopt) << path;
+        EXPECT_EQ(sourceState({path, checksumOf("int a;\n")}), SourceState::Missing) << path;
+        EXPECT_EQ(compiledSource({path, checksumOf("int a;\n")}, {folder.path(), nullptr, {}}), std::nullopt) << path;
+    }
+}
+
 TEST(ProfileCodeTest, LinesAndLoopsAddUpWithInliningAndRecursion) {
     // 1 int f() {  2 for {  3 for {  4 g();  5 } }  6 h(); }   g inlined, at 10; h at 20 calls f again.
     Made made;

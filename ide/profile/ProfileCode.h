@@ -96,6 +96,7 @@ namespace codetools
         std::size_t endLine = 0;
         std::size_t samples = 0;   // with what it calls
         std::string text;          // its first line
+        std::size_t own = 0;       // without what it calls
     };
     // The loops with at least kLeastHeat of `samples` that one of `lines` is in, hottest first. `lines`: where the function has samples.
     constexpr double kLeastHeat = 0.005;   // a part of the samples; less isn't shown

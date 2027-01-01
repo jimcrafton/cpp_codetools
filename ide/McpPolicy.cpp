@@ -22,7 +22,7 @@ namespace codetools
                                                      "list_problems", "cmake_target", "designer_state", "designer_classes",
                                                      "class_find", "class_info", "class_relations", "find_references", "workspace_symbols", "search_files", "script_status",
                                                      "project_templates", "terminal_output",
-                                                     "git_status", "git_diff", "git_log", "git_blame"};
+                                                     "git_status", "git_diff", "git_log", "git_blame", "profile_list", "profile_report"};
             return tools;
         }
 

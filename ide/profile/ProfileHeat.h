@@ -25,10 +25,9 @@ namespace codetools
         ProfileFiles() = default;
         explicit ProfileFiles(const profile::Profile& profile);
         std::vector<std::uint32_t> find(const std::string& path) const;   // in Profile::files; more than one: compiled from different versions
+        static std::string keyOf(const std::string& path);                // the same however the path is written
 
     private:
-        static std::string keyOf(const std::string& path);
-
         std::map<std::string, std::vector<std::uint32_t>> files_;
     };
 }

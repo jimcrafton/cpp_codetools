@@ -1,6 +1,7 @@
 #include "ProfileSource.h"
 
 #include <git/client.h>
+#include <paths/paths.h>
 #include <profile/aggregate.h>
 
 #include <windows.h>
@@ -22,6 +23,10 @@ namespace codetools
 
         std::optional<std::string> bytesOf(const std::filesystem::path& file)
         {
+            if (!mayRead(file))
+            {
+                return std::nullopt;
+            }
             std::ifstream in(file, std::ios::binary);
             if (!in)
             {
@@ -130,6 +135,17 @@ namespace codetools
         }
     }
 
+    bool mayRead(const std::filesystem::path& file)
+    {
+        const paths::PathKind kind = paths::CheckedPath::check(file.wstring()).kind();
+        return kind == paths::PathKind::LocalDrive || kind == paths::PathKind::RemoteDrive;
+    }
+
+    std::optional<std::string> readSource(const std::string& path)
+    {
+        return bytesOf(std::filesystem::u8path(path));
+    }
+
     SourceState sourceState(const profile::Profile::SourceFile& file)
     {
         const std::optional<std::string> bytes = bytesOf(std::filesystem::u8path(file.path));
@@ -140,6 +156,10 @@ namespace codetools
     {
         const auto compiled = [&file](const std::string& bytes) { return compare(file.checksum, bytes) == SourceState::Same; };
         const std::filesystem::path path = std::filesystem::u8path(file.path);
+        if (!mayRead(path))
+        {
+            return std::nullopt;
+        }
         if (std::optional<std::string> bytes = bytesOf(path); bytes && compiled(*bytes))
         {
             return bytes;
@@ -182,7 +202,7 @@ namespace codetools
         {
             const std::filesystem::path path = std::filesystem::u8path(file.path);
             std::error_code ec;
-            if (profile::isSystemSource(file.path) || file.checksum.bytes.empty() || std::filesystem::file_size(path, ec) > kMostBytes || ec ||
+            if (profile::isSystemSource(file.path) || file.checksum.bytes.empty() || !mayRead(path) || std::filesystem::file_size(path, ec) > kMostBytes || ec ||
                 (!committed.empty() && committed.count(pathInRepository(*places.git, path)) != 0))
             {
                 continue;
@@ -230,6 +250,10 @@ namespace codetools
     std::optional<std::size_t> LineCounts::of(const std::string& path)
     {
         const std::filesystem::path file = std::filesystem::u8path(path);
+        if (!mayRead(file))
+        {
+            return std::nullopt;
+        }
         std::error_code noTime;
         std::error_code noSize;
         const std::filesystem::file_time_type written = std::filesystem::last_write_time(file, noTime);

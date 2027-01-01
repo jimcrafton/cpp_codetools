@@ -290,6 +290,13 @@ std::string Conversation::toolSummary(const std::string& name, const std::string
              : tool == "git_blame"  ? "Looked up who wrote " + shown + (at.is_number() ? ":" + std::to_string(static_cast<int>(at.get<double>())) : "")
                                     : "Committed: " + cut(str(in, "message").substr(0, str(in, "message").find('\n')), kMaxInputSummaryChars);
     }
+    if (parsed && tool == "profile_list") {
+        return "Looked at the kept profiles";
+    }
+    if (parsed && tool == "profile_report") {
+        const std::string function = str(in, "function");
+        return "Read where the time went" + (function.empty() ? std::string() : " in " + cut(function, kMaxInputSummaryChars));
+    }
     if (parsed && tool.rfind("designer_", 0) == 0) {
         const std::string summary = designerSummary(tool, in);
         if (!summary.empty()) {

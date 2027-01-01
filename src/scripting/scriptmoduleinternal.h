@@ -37,6 +37,7 @@ namespace scripting::detail
     void bindDesigner(pybind11::module_& module);   // scriptdesigner.cpp; after bindProject, whose _json and _tree it uses
     void bindCreate(pybind11::module_& module);     // scriptcreate.cpp
     void bindDebugger(pybind11::module_& module);   // scriptdebugger.cpp; the same
+    void bindProfile(pybind11::module_& module);    // scriptprofile.cpp; the same
     // What the event's handlers are called with.
     pybind11::object eventValue(const ScriptEvent& event);
 
