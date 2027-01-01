@@ -508,8 +508,10 @@ TEST_F(HostsGui, AProgramOfAHostFolderIsBuiltAndDebuggedThere) {
     ASSERT_FALSE(HasFatalFailure());
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.messageBoxText().find("saves into the folder on the host") != std::string::npos; })) << app.messageBoxText();
     app.pressKey('Y');
+    // The folder here, open until then, has a main.cpp too.
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.property("statusFolder", "text").find("tiny [Here]") != std::string::npos; })) << app.property("statusFolder", "text");
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
-    EXPECT_FALSE(app.find("toolbar.buildHost").visible) << "it is built on its host: there is no choice";
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return !app.find("toolbar.buildHost").visible; })) << "it is built on its host: there is no choice";
     app.doubleClickRow("explorerTree", "main.cpp");
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == text; })) << app.textOf("cppEditorText");
     app.click("cppEditorText");
