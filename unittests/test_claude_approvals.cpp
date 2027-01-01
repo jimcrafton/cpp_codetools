@@ -51,7 +51,7 @@ TEST_F(ClaudeApprovals, TheRulesFollowThePlan) {
     for (const char* tool : {"build_select", "build_configure", "build_run"}) {
         EXPECT_EQ(A::decide(request("x", ide(tool))).group, A::kBuildGroup) << tool;
     }
-    for (const char* tool : {"debug_launch", "debug_continue", "debug_step_over", "debug_set_breakpoint"}) {
+    for (const char* tool : {"debug_launch", "debug_continue", "debug_step_over", "debug_set_breakpoint", "profile_start", "profile_stop"}) {
         const A::Decision d = A::decide(request("x", ide(tool)));
         EXPECT_EQ(d.rule, A::Rule::AskOnce) << tool;
         EXPECT_EQ(d.group, A::kDebugGroup) << tool;

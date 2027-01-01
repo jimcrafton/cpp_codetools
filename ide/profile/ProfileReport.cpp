@@ -759,7 +759,19 @@ namespace codetools
         return { name, {}, profile.about, profile.samples.size(), rounded(static_cast<double>(profile::lengthOf(profile)) / kNsPerSecond, 1000) };
     }
 
-    std::string profileListText(const std::vector<ProfileSummary>& profiles)
+    void addRecording(mcp::ResultBuilder& b, const scripting::ProfileRecording& recording)
+    {
+        b.str("state", recording.state);
+        for (const auto& [key, value] : { std::pair("program", &recording.program), std::pair("profile", &recording.profile), std::pair("error", &recording.error) })
+        {
+            if (!value->empty())
+            {
+                b.str(key, *value);
+            }
+        }
+    }
+
+    std::string profileListText(const std::vector<ProfileSummary>& profiles, const scripting::ProfileRecording& recording)
     {
         mcp::ResultBuilder b;
         b.beginArray("profiles");
@@ -780,6 +792,12 @@ namespace codetools
             b.end();
         }
         b.end();
+        if (!recording.state.empty())
+        {
+            b.beginObject("recording");
+            addRecording(b, recording);
+            b.end();
+        }
         return mcp::toJsonText(b.finish());
     }
 }

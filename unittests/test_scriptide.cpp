@@ -123,6 +123,29 @@ public:
         return q.kind == scripting::ProfileQuery::Kind::List ? 0 : q.function == "none" ? 2 : 1;
     }
     bool profileReady(unsigned long long) override { return --checkLooks_ <= 0; }
+    unsigned long long startProfiling(const scripting::ProfileStart& start) override {
+        note("profile " + start.target + (start.anyway ? " anyway" : "") + (start.client ? " client" : ""));
+        if (start.target == "debug") {
+            throw HostError("this build isn't optimized");
+        }
+        recording_ = {7, "recording", true, false, "app.exe", "", ""};
+        profileLooks_ = start.target == "long" ? 1000000 : 3;
+        profileError_ = start.target == "broken" ? "the build did not succeed" : "";
+        return 7;
+    }
+    void stopProfiling() override {
+        note("stop profiling");
+        profileLooks_ = 2;
+    }
+    scripting::ProfileRecording profileRecording(unsigned long long) override {
+        if (recording_.running && --profileLooks_ <= 0) {
+            recording_.running = false;
+            recording_.state = profileError_.empty() ? "done" : "failed";
+            recording_.profile = profileError_.empty() ? "new one" : "";
+            recording_.error = profileError_;
+        }
+        return recording_;
+    }
     std::string profileAnswer(unsigned long long id) override {
         static const char* const answers[] = {"{\"ok\":true,\"profiles\":[{\"name\":\"one\"}]}", "{\"ok\":true,\"samples\":9}", "{\"ok\":false,\"error\":\"no such function\"}"};
         return answers[id];
@@ -310,6 +333,9 @@ private:
     int checkLooks_ = 0;
     int debugLooks_ = 0;
     std::string debugStartError_;
+    scripting::ProfileRecording recording_;
+    int profileLooks_ = 0;
+    std::string profileError_;
 };
 
 class IdeModule : public ::testing::Test {
@@ -437,6 +463,15 @@ TEST_F(IdeModule, ReadsProfiles) {
               "one {'samples': 9}\nno such function\n");
     EXPECT_EQ(ide_.log, "profiles\nreport   -..- 20\nreport a.ctprofile find 5..20 system 5\nreport  none -..- 20\n");
     EXPECT_TRUE(ide_.alwaysOnMain);
+}
+
+TEST_F(IdeModule, RecordsAProfile) {
+    EXPECT_EQ(output("print(codetools.profile_state() == '', codetools.profile_start('app'), codetools.profile_state())\n"
+                     "print(codetools.profile_start('long', anyway=True, wait=False) == '', codetools.profile_state(), codetools.profile_stop())\n"
+                     "for name in ('debug', 'broken'):\n    try:\n        codetools.profile_start(name)\n    except codetools.Error as e:\n        print(e)\n"
+                     "try:\n    codetools.profile_start('long', timeout=0.1)\nexcept codetools.Error as e:\n    print(e)"),
+              "True new one done\nTrue recording new one\nthis build isn't optimized\nthe build did not succeed\nthe profile isn't made yet: recording\n");
+    EXPECT_EQ(ide_.log, "profile app\nprofile long anyway\nstop profiling\nprofile debug\nprofile broken\nprofile long\n");
 }
 
 TEST_F(IdeModule, CreatesFilesAndTargets) {

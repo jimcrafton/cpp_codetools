@@ -89,7 +89,7 @@ Choose how much clients may do under **Options > Claude > MCP Server**:
 | Policy | Allows |
 |---|---|
 | Read-only | Looking: files, problems, symbols, git status, CPU profiles |
-| Standard (default) | Also editing, building, debugging, and commands marked safe |
+| Standard (default) | Also editing, building, debugging, recording CPU profiles, and commands marked safe |
 | Full | Also every other command, except the few that only you can run |
 
 At every level, codetools asks you before a client runs a script or a shell command, commits, creates a project, or changes files outside the open folder.

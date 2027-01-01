@@ -704,7 +704,27 @@ namespace scripting
         std::size_t rows = 20;              // of each list
     };
 
-    // The CPU profiles of the open folder. A question is asked, then waited for off the main thread with profileReady().
+    struct ProfileStart
+    {
+        std::string target;     // of the open folder; empty: the selected one
+        bool anyway = false;    // also a build whose numbers would mislead
+        bool client = false;    // for an MCP client
+    };
+
+    // A recording: one that is asked for, being made, or made.
+    struct ProfileRecording
+    {
+        unsigned long long id = 0;   // 0: there is none
+        std::string state;           // building, starting, recording, finishing; then done or failed
+        bool running = false;        // not done or failed yet
+        bool client = false;         // as ProfileStart::client
+        std::string program;         // its file name, once it is known
+        std::string profile;         // done: the name of the kept profile
+        std::string error;           // failed: why
+    };
+
+    // The CPU profiles of the open folder. A question is asked, then waited for off the main thread with profileReady(). A recording is
+    // started without any dialog, one at a time; its end is waited for with profileRecording().
     class ProfileHost
     {
     public:
@@ -713,6 +733,13 @@ namespace scripting
         virtual bool profileReady(unsigned long long id) = 0;
         // The answer, once: a JSON object, as the profile_* tool's.
         virtual std::string profileAnswer(unsigned long long id) = 0;
+        // Builds a target and records it from its first instruction to its end. Returns its id; throws when it can't, or when the build would
+        // mislead and `anyway` isn't set.
+        virtual unsigned long long startProfiling(const ProfileStart& start) = 0;
+        // Ends the recording that is made now, whoever started it; the program goes on. While it is built or starting, nothing is made.
+        virtual void stopProfiling() = 0;
+        // 0: the one that is made now, else the last one. Throws for an id that is no longer known.
+        virtual ProfileRecording profileRecording(unsigned long long id) = 0;
     };
 
     // The IDE's hosts; whoever fills this in keeps them alive while it is used.

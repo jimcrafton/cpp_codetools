@@ -196,7 +196,22 @@ namespace codetools
                   {"all", "boolean", "Default false: only what is staged."}},
                  {"message"}},
                 {"profile_list", "The CPU profiles kept for the open folder, newest first: name, program, when, seconds, samples, the preset it was "
-                                 "built with, and a note when that makes its numbers misleading. The user records them with Debug > Profile."},
+                                 "built with, and a note when that makes its numbers misleading. \"recording\" is the one that is being made, or what came of the last "
+                                 "one.",
+                 {{"waitSeconds", "integer", "Wait up to this long for a recording to end first (default 0, at most 600)."}}},
+                {"profile_start",
+                 "Saves the documents, builds a program of the open folder and records its CPU use from its first instruction to its end, as "
+                 "Debug > Profile does, with the launch settings the user gave it. Waits, and answers the name of the new profile for "
+                 "profile_report; or how far it is, if it takes longer. A program that doesn't end by itself is recorded until profile_stop or "
+                 "the user's limit, and goes on running. A build that isn't optimized or has no symbols is refused, and the error says what to "
+                 "do. One recording at a time. To measure a change: record, edit, record again the same way.",
+                 {{"target", "string", "The program's target (default: the selected one)."},
+                  {"anyway", "boolean", "Also record a build whose numbers mislead, such as a Debug one (default false)."},
+                  {"waitSeconds", "integer", "Wait up to this long (default 120, at most 600)."}}},
+                {"profile_stop",
+                 "Ends the recording profile_start began and makes the profile of what was recorded; the program goes on running (run_command "
+                 "debug.stop ends it). Waits, and answers the profile's name. Before the program runs, it ends the start and makes none.",
+                 {{"waitSeconds", "integer", "Wait up to this long (default 120, at most 600)."}}},
                 {"profile_report",
                  "Where a program's CPU time went, from a kept profile. Without function: the hottest functions, files and loops. With one: "
                  "its callers, what it calls, its hottest lines and its loops, with their text. \"self\" is the percentage of the samples in the "

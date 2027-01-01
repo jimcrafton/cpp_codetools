@@ -580,6 +580,11 @@ namespace codetools
         return openAt(path, 0, 0);
     }
 
+    NativeEditor* DocumentsController::openInBackground(const std::wstring& path)
+    {
+        return tabs_->openInBackground(path, typeFor(path));
+    }
+
     NativeEditor* DocumentsController::openAt(const std::wstring& path, std::size_t line, std::size_t column)
     {
         if (path.empty())

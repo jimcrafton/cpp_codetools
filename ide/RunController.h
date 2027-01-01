@@ -30,7 +30,7 @@ namespace codetools
     // The Products tab starts, builds and sets up one product the same way, whatever target is selected.
     // Run on Host sends the target's program to the connected host and runs it there.
     // profile() is Ctrl+F5 with a program that waits before its first instruction (ProfileController).
-    // Only these commands, the Products tab and a script's startDebugging start anything, and MCP cannot run them.
+    // Only these commands, the Products tab, a script's startDebugging and ProfileController start anything. MCP cannot run the commands.
     class RunController : public newui::Controller
     {
     public:
@@ -68,6 +68,8 @@ namespace codetools
         std::optional<build::ProcessUsage> programUsage() const { return program_.usage(); }
         // Shift+F5.
         void stop();
+        // Ends the wait for a build, and that build; what runs goes on.
+        void cancelStart();
         // Another folder is being opened: a start still waiting for its build is dropped.
         void folderChanging() { dropStart("another folder was opened"); }
         // Ends the program (the window is closing).

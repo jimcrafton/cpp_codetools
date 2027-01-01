@@ -4,6 +4,7 @@
 #include "McpController.h"
 
 #include "McpArgs.h"
+#include "profile/ProfileReport.h"
 
 #include <chrono>
 #include <memory>
@@ -99,6 +100,74 @@ namespace codetools
         mcp::ResultBuilder b;
         b.num("queryId", static_cast<double>(context_->hosts.profiles->startProfileQuery(query)));
         return b.finish();
+    }
+
+    mcp::JsonReply McpController::startProfile(const json5::value& args)
+    {
+        scripting::ProfileStart start;
+        start.target = argString(args, "target");
+        start.anyway = argBool(args, "anyway", false);
+        start.client = true;
+        const unsigned long long id = context_->hosts.profiles->startProfiling(start);
+        showStatus("records a profile" + (start.target.empty() ? std::string() : " of " + start.target));
+        return mcp::ResultBuilder().num("recordingId", static_cast<double>(id)).finish();
+    }
+
+    mcp::JsonReply McpController::stopProfile()
+    {
+        scripting::ProfileHost& profiles = *context_->hosts.profiles;
+        const scripting::ProfileRecording recording = profiles.profileRecording(0);
+        if (recording.running && !recording.client)
+        {
+            return mcp::errorResult("profile_start didn't start this recording, so only the user stops it (Debug > Stop Profiling)");
+        }
+        profiles.stopProfiling();
+        return mcp::ResultBuilder().num("recordingId", static_cast<double>(recording.id)).finish();
+    }
+
+    mcp::JsonReply McpController::profileResult(unsigned long long id, long long waitSeconds)
+    {
+        waitSeconds = waitSeconds < 0 ? 0 : waitSeconds > kMaxScriptWaitSeconds ? kMaxScriptWaitSeconds : waitSeconds;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(waitSeconds);
+        while (true)
+        {
+            // Shared: a wait that is given up leaves its task behind.
+            struct Now
+            {
+                scripting::ProfileRecording recording;
+                std::string error;
+            };
+            const auto now = std::make_shared<Now>();
+            if (!waitOnUi([this, now, id]() {
+                    try
+                    {
+                        now->recording = context_->hosts.profiles->profileRecording(id);
+                    }
+                    catch (const std::exception& e)
+                    {
+                        now->error = e.what();
+                    }
+                }))
+            {
+                return mcp::errorResult(closing_ ? "codetools is closing" : "the IDE did not answer in time (a dialog may be open)");
+            }
+            if (!now->error.empty())
+            {
+                return mcp::errorResult(now->error);
+            }
+            if (now->recording.running && std::chrono::steady_clock::now() < deadline)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(kClassEditPollMs));
+                continue;
+            }
+            mcp::ResultBuilder b(now->recording.error.empty());
+            addRecording(b, now->recording);
+            if (now->recording.running)
+            {
+                b.str("note", "not over yet: profile_list with waitSeconds waits for its end, profile_stop ends the recording and makes the profile");
+            }
+            return b.finish();
+        }
     }
 
     void McpController::checkCommit(PermissionRequest& request, const json5::value& args)

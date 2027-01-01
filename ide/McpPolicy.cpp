@@ -34,7 +34,8 @@ namespace codetools
                                                      "cmake_add_link",   "cmake_remove_link", "designer_edit", "designer_wire",
                                                      "designer_create_controller", "class_edit", "diagram_edit", "rename_symbol",
                                                      "run_script", "script_cancel", "new_file", "add_target", "new_project",
-                                                     "terminal_run", "terminal_cancel", "git_commit"};
+                                                     "terminal_run", "terminal_cancel", "git_commit",
+                                                     "profile_start", "profile_stop"};
             return tools;
         }
 

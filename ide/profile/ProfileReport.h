@@ -4,6 +4,7 @@
 
 #include <profile/aggregate.h>
 #include <profile/profile.h>
+#include <scripting/idehosts.h>
 
 #include <atomic>
 #include <cstddef>
@@ -13,6 +14,11 @@
 #include <memory>
 #include <optional>
 #include <string>
+
+namespace mcp
+{
+    class ResultBuilder;
+}
 
 // What Claude and Python are told of a profile (docs/profiler-plan.md, PF-4): JSON text, as the profile_* tools answer it. No window, any
 // thread.
@@ -69,5 +75,7 @@ namespace codetools
         double seconds = 0;
     };
     ProfileSummary summaryOf(const std::string& name, const profile::Profile& profile);
-    std::string profileListText(const std::vector<ProfileSummary>& profiles);
+    // `recording`: the one that is being made or was made last, if there is one.
+    std::string profileListText(const std::vector<ProfileSummary>& profiles, const scripting::ProfileRecording& recording = {});
+    void addRecording(mcp::ResultBuilder& b, const scripting::ProfileRecording& recording);   // its members
 }

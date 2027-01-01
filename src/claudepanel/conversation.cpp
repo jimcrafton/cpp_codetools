@@ -293,6 +293,13 @@ std::string Conversation::toolSummary(const std::string& name, const std::string
     if (parsed && tool == "profile_list") {
         return "Looked at the kept profiles";
     }
+    if (parsed && tool == "profile_start") {
+        const std::string target = str(in, "target");
+        return "Recorded a CPU profile" + (target.empty() ? std::string() : " of " + cut(target, kMaxInputSummaryChars));
+    }
+    if (parsed && tool == "profile_stop") {
+        return "Ended the recording";
+    }
     if (parsed && tool == "profile_report") {
         const std::string function = str(in, "function");
         return "Read where the time went" + (function.empty() ? std::string() : " in " + cut(function, kMaxInputSummaryChars));

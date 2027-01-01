@@ -226,6 +226,13 @@ TEST_F(ProfileReportTest, AnEmptyProfileACancelledQuestionAndTheList) {
     EXPECT_EQ(names(list, "profiles", "note"), "this build isn't optimized, null");
     EXPECT_EQ(names(list, "profiles", "error"), "null, not a profile");
 
+    EXPECT_EQ(part(list, "recording"), "null");
+    scripting::ProfileRecording recording;
+    recording.state = "failed";
+    recording.program = "app.exe";
+    recording.error = "no";
+    EXPECT_EQ(part(profileListText({}, recording), "recording"), "{\"state\":\"failed\",\"program\":\"app.exe\",\"error\":\"no\"}");
+
     made_.samples.clear();
     const std::string empty = ask();
     EXPECT_EQ(part(empty, "ok"), "true") << empty;

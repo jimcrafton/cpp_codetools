@@ -621,13 +621,18 @@ namespace codetools
         runProgram(plan);
     }
 
-    void RunController::stop()
+    void RunController::cancelStart()
     {
         if (pending_)
         {
             dropStart("it was stopped");
             build_->session().cancel();
         }
+    }
+
+    void RunController::stop()
+    {
+        cancelStart();
         program_.kill();
         hostWork_->cancel();
         if (debugger_->active())

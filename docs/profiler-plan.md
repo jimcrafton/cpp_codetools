@@ -448,6 +448,11 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 - **Instances of a template** are one row by name alone (module, and the name without its arguments): the project index isn't needed. Overloaded templates of one name are one row too.
 - **Loops are sorted by their own time**, since a program's main loop has nearly all of the total. Looked for in the 20 hottest files by own and by total time.
 - **Lines are those of now**, unsaved edits included. A changed one has `compiledLine` and `lineNow` instead.
+- **Recording** (part 2): `profile_start` and `profile_stop`, and `codetools.profile_start()`, `profile_stop()` and `profile_state()`, all through `ProfileController`. `profile_start` waits 120 s unless told otherwise; `profile_list` has the state of the recording and can wait for its end too.
+- **A build that would mislead** is refused with the reason, and with the preset that fits if there is one. In a bob folder too, where Debug > Profile itself asks nothing.
+- **The new tab** opens behind the one in front; its heat shows in the editors at once.
+- **A program without an end** is recorded until `profile_stop` or the limit, and goes on running; `debug.stop` ends it.
+- **Not built:** `profile_compare` (PF-5), `profile_attach` (no command for it in the IDE yet), `usage_report` (US-2).
 - On the two recordings a report has about 10 KB and takes 0.8 s with reading (Debug build), 0.02 s for the next question.
 
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.

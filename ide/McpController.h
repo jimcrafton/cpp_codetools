@@ -72,6 +72,7 @@ namespace codetools
         static constexpr std::size_t kMaxScriptArgsChars = 200;   // the question shows them all
         static constexpr std::uintmax_t kMaxScriptBytes = 1u << 20;
         static constexpr long long kCommandWaitSeconds = 60;      // terminal_run
+        static constexpr long long kProfileWaitSeconds = 120;     // profile_start: a build, the program, and making the profile
         static constexpr long long kMaxCommandSeconds = 86400;    // timeoutSeconds
         static constexpr std::size_t kMaxCommandChars = 1500;     // as shown to the user, who sees all of it
         static constexpr std::size_t kMaxCommandRows = 10;
@@ -301,6 +302,11 @@ namespace codetools
         mcp::JsonReply startGit(const std::string& name, const json5::value& args);
         mcp::JsonReply startProfileQuery(const std::string& name, const json5::value& args);   // profile_list and profile_report, as those
         void checkCommit(PermissionRequest& request, const json5::value& args);
+        // profile_start and profile_stop. The first two run on the UI thread; the last, on the pipe's, waits for the end of recording `id`
+        // (0: the one that is made now).
+        mcp::JsonReply startProfile(const json5::value& args);
+        mcp::JsonReply stopProfile();
+        mcp::JsonReply profileResult(unsigned long long id, long long waitSeconds);
         mcp::JsonReply finishSymbols(const std::string& name, const json5::value& args, mcp::JsonReply started);
         mcp::JsonReply renameAnswer(unsigned long long id);
         mcp::JsonReply diagramEdit(const json5::value& args);

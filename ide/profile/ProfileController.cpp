@@ -77,15 +77,16 @@ namespace codetools
             record(program, pid);
             return newui::SyncReturn::Handled;
         });
+        connect(build.onRunFinished, [this](BuildController&, const build::Status&) {
+            newui::RunLoop::current().post(this, [this]() { settle(); });   // after RunController, which starts the program
+            return newui::SyncReturn::Ignored;
+        });
         connect(run.onProgramEnded, [this](RunController&) {
             programEnded();
             return newui::SyncReturn::Ignored;
         });
         context.commands->add({ "profile.start", [this]() { start({}); }, [this]() { return stage_ == Stage::Idle; }, newui::vkF2, newui::kmAlt });
-        context.commands->add({ "profile.stop", [this]() {
-            stage(Stage::Finishing);
-            recorder_.finish();
-        }, [this]() { return stage_ == Stage::Recording; }, newui::vkF2, newui::kmAlt | newui::kmShift });
+        context.commands->add({ "profile.stop", [this]() { stopRecording(); }, [this]() { return stage_ == Stage::Recording; }, newui::vkF2, newui::kmAlt | newui::kmShift });
         context.commands->add({ "profile.open", [this, &quickPick]() { quickPick.open(picker_); }, [this]() { return !workspace_->privateFolder().empty(); } });
     }
 
@@ -101,17 +102,20 @@ namespace codetools
         context_->commands->invalidate();
     }
 
-    void ProfileController::start(const std::string& product)
+    std::string ProfileController::notReady()
     {
+        settle();
         if (stage_ != Stage::Idle)
         {
-            say(stage_ == Stage::Finishing ? "the last profile is still being made" : program_ + " is being recorded already");
-            return;
+            return stage_ == Stage::Finishing ? "the last profile is still being made" : program_ + " is being recorded already";
+        }
+        if (askedRuns())
+        {
+            return "a program is being built to be recorded already";
         }
         if (workspace_->privateFolder().empty())
         {
-            say("open a folder first: its profiles are kept with its settings");
-            return;
+            return "open a folder first: its profiles are kept with its settings";
         }
         if (collector_.empty())
         {
@@ -119,7 +123,16 @@ namespace codetools
         }
         if (collector_.empty())
         {
-            say("profiling needs Visual Studio with its C++ tools and profiling tools on this computer: VSDiagnostics.exe was not found");
+            return "profiling needs Visual Studio with its C++ tools and profiling tools on this computer: VSDiagnostics.exe was not found";
+        }
+        return {};
+    }
+
+    void ProfileController::start(const std::string& product)
+    {
+        if (const std::string why = notReady(); !why.empty())
+        {
+            say(why);
             return;
         }
         built_ = !product.empty() || !runs_->startsLaunchChoice();
@@ -128,6 +141,127 @@ namespace codetools
         {
             runs_->profile(target);
         }
+    }
+
+    unsigned long long ProfileController::startFor(const scripting::ProfileStart& start)
+    {
+        using scripting::HostError;
+        if (const std::string why = notReady(); !why.empty())
+        {
+            throw HostError(why);
+        }
+        if (runs_->busy())
+        {
+            throw HostError("something runs, is debugged or is being built to start already");
+        }
+        if (build_->onHost())
+        {
+            throw HostError("the user builds on a host now, and its programs can't be profiled");
+        }
+        const build::BuildSession& session = build_->session();
+        if (session.choices().empty() || (start.target.empty() && runs_->startsLaunchChoice()))
+        {
+            throw HostError("the open folder has nothing to build, so there is no target to record");
+        }
+        std::string target = start.target.empty() ? session.selectedTarget() : start.target;
+        const std::vector<build::TargetInfo> targets = session.targets();
+        std::string error;
+        if (!targets.empty() && !pickRunTarget(targets, target, error))
+        {
+            throw HostError(error);
+        }
+        if (target.empty())
+        {
+            target = "all";   // the only program, as RunController has it
+        }
+        const Build build = buildOf(target);
+        if (!start.anyway && !(build.fast && build.symbols))
+        {
+            std::string what = profileNote(build.fast, build.symbols) + ". ";
+            const std::shared_ptr<build::CMakeBackend> cmake = session.cmakeBackend();
+            const std::optional<ProfilingPreset> found = cmake ? findProfilingPreset(cmake->presets(), session.selected()) : std::nullopt;
+            what += found ? "The preset " + found->id + " is optimized and has symbols: select it first (its first build is a full one)"
+                          : "The user can add a profiling preset with Debug > Profile";
+            throw HostError(what + ", or set anyway to record this build");
+        }
+        built_ = true;
+        ask(start.client);
+        asked_->waits = true;
+        asked_->quiet = true;
+        runs_->profile(target);
+        settle();
+        if (!askedRuns())
+        {
+            throw HostError(asked_->recording.error);
+        }
+        return asked_->recording.id;
+    }
+
+    void ProfileController::ask(bool client)
+    {
+        asked_.emplace();
+        asked_->recording.id = ++lastId_;
+        asked_->recording.running = true;
+        asked_->recording.client = client;
+    }
+
+    void ProfileController::settle()
+    {
+        if (askedRuns() && asked_->waits && !runs_->starting())
+        {
+            const std::string& why = runs_->notStarted();
+            endAsked(why.empty() ? "it was not started" : why);
+        }
+    }
+
+    void ProfileController::endAsked(const std::string& error, const std::filesystem::path& file)
+    {
+        if (!askedRuns())
+        {
+            return;
+        }
+        scripting::ProfileRecording& recording = asked_->recording;
+        recording.running = false;
+        recording.state = error.empty() ? "done" : "failed";
+        recording.error = error;
+        recording.profile = file.stem().u8string();
+    }
+
+    void ProfileController::stopRecording()
+    {
+        settle();
+        if (stage_ == Stage::Recording)
+        {
+            stage(Stage::Finishing);
+            recorder_.finish();
+        }
+        else if (stage_ == Stage::Starting)
+        {
+            runs_->endSuspended();   // programEnded() drops the recording
+        }
+        else if (askedRuns() && asked_->waits)
+        {
+            runs_->cancelStart();
+            settle();
+        }
+    }
+
+    scripting::ProfileRecording ProfileController::recordingOf(unsigned long long id)
+    {
+        settle();
+        if (id != 0 && (!asked_ || asked_->recording.id != id))
+        {
+            throw scripting::HostError("there is no such recording any more");
+        }
+        scripting::ProfileRecording recording = asked_ ? asked_->recording : scripting::ProfileRecording();
+        if (recording.running)
+        {
+            recording.state = asked_->waits               ? "building"
+                              : stage_ == Stage::Starting  ? "starting"
+                              : stage_ == Stage::Recording ? "recording"
+                                                           : "finishing";
+        }
+        return recording;
     }
 
     bool ProfileController::optimized() const
@@ -147,6 +281,23 @@ namespace codetools
         return true;
     }
 
+    ProfileController::Build ProfileController::buildOf(std::string& product) const
+    {
+        const build::BuildSession& session = build_->session();
+        Build build;
+        std::string unused;
+        const std::optional<build::TargetInfo> target = pickRunTarget(session.targets(), product.empty() ? session.selectedTarget() : product, unused);
+        if (target)   // without symbols only if it was built before without
+        {
+            product = target->name;
+            std::error_code ec;
+            const std::filesystem::path program = std::filesystem::u8path(target->artifact);
+            build.symbols = !std::filesystem::exists(program, ec) || hasPdb(program);
+        }
+        build.fast = optimized();
+        return build;
+    }
+
     bool ProfileController::checkBuild(std::string& product)
     {
         const build::BuildSession& session = build_->session();
@@ -155,17 +306,7 @@ namespace codetools
         {
             return true;   // nothing to offer, or RunController says why nothing starts
         }
-        std::string unused;
-        const std::optional<build::TargetInfo> target = pickRunTarget(session.targets(), product.empty() ? session.selectedTarget() : product, unused);
-        bool symbols = true;   // unless it was built before without
-        if (target)
-        {
-            product = target->name;
-            std::error_code ec;
-            const std::filesystem::path program = std::filesystem::u8path(target->artifact);
-            symbols = !std::filesystem::exists(program, ec) || hasPdb(program);
-        }
-        const bool fast = optimized();
+        const auto [fast, symbols] = buildOf(product);
         if (fast && symbols)
         {
             return true;
@@ -227,6 +368,12 @@ namespace codetools
     void ProfileController::record(const std::filesystem::path& program, unsigned long pid)
     {
         program_ = program.filename().u8string();
+        if (!askedRuns())
+        {
+            ask(false);   // the user's
+        }
+        asked_->waits = false;
+        asked_->recording.program = program_;
         store_ = ProfileStore(workspace_->privateFolder() / kStoreFolder);
         ProfileRecorder::Job job;
         job.collector = collector_;
@@ -299,11 +446,13 @@ namespace codetools
         {
             say(program_ + ": " + result.error);
             OutputController::appendProgram("== not profiled: " + result.error + " ==");
+            endAsked(result.error);
             return;
         }
         if (result.file.empty())
         {
             context_->status(program_ + " was stopped before it was recorded");
+            endAsked(program_ + " was stopped before it was recorded");
             return;
         }
         store_.tidy();
@@ -312,6 +461,12 @@ namespace codetools
             OutputController::append("profile: " + note);
         }
         say("the profile of " + program_ + " is " + result.file.u8string());
+        endAsked({}, result.file);
+        if (asked_ && asked_->quiet)
+        {
+            context_->documents->openInBackground(result.file.wstring());
+            return;
+        }
         open(result.file);
     }
 

@@ -111,7 +111,7 @@ namespace codetools
         std::function<std::string()> work;
         if (query.kind == ProfileQuery::Kind::List)
         {
-            work = [this, files = profiler_.kept(), read = read_]() {
+            work = [this, files = profiler_.kept(), recording = profiler_.recordingOf(0), read = read_]() {
                 std::vector<ProfileSummary> list;
                 std::map<std::filesystem::path, std::pair<Stamp, ProfileSummary>> known;
                 for (const std::filesystem::path& file : files)
@@ -144,7 +144,7 @@ namespace codetools
                     list.push_back(std::move(summary));
                 }
                 read->summaries = std::move(known);
-                return profileListText(list);
+                return profileListText(list, recording);
             };
         }
         else
@@ -193,6 +193,25 @@ namespace codetools
             });
         });
         return id;
+    }
+
+    unsigned long long ProfileHostController::startProfiling(const scripting::ProfileStart& start)
+    {
+        return profiler_.startFor(start);
+    }
+
+    void ProfileHostController::stopProfiling()
+    {
+        if (!profiler_.recordingOf(0).running)
+        {
+            throw HostError("nothing is being recorded");
+        }
+        profiler_.stopRecording();
+    }
+
+    scripting::ProfileRecording ProfileHostController::profileRecording(unsigned long long id)
+    {
+        return profiler_.recordingOf(id);
     }
 
     bool ProfileHostController::profileReady(unsigned long long id)

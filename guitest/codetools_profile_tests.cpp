@@ -1083,6 +1083,78 @@ TEST(CodetoolsProfileMcp, ClaudeReadsWhereTheTimeWent) {
     EXPECT_TRUE(has(call("profile_report", R"({"profile":"\\\\localhost\\C$\\a.ctprofile"})"), "network share"));
 }
 
+// Claude records a program with a planted hot loop, built for real, and finds the loop.
+TEST(CodetoolsProfileMcp, ClaudeRecordsAndFindsThePlantedLoop) {
+    if (!fs::exists(collector())) {
+        GTEST_SKIP() << "no VSDiagnostics.exe";
+    }
+    ProfileProject project;
+    project.write("main.cpp", std::string(kMain) + "// the end\n");
+    project.write("mode.txt", "load");
+    std::vector<std::string> arguments = project.arguments();
+    const std::string pipe = "\\\\.\\pipe\\codetools-guitest-record-" + std::to_string(::GetCurrentProcessId());
+    arguments.back() = pipe;
+    guitest::App app(CODETOOLS_EXE, arguments);
+    guitest::McpClient client(pipe);
+    const auto call = [&](const char* tool, const std::string& args = "{}") { return mcp::toJsonText(client.call(tool, args)); };
+    const auto has = [](const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; };
+    client.call("open_document", "{\"path\":\"" + (project.project() / "main.cpp").generic_string() + "\"}");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.property("toolbar.build.build.configure", "enabled") == "true"; }));
+
+    // A Debug build is refused, without a dialog or a preset of its own making.
+    EXPECT_TRUE(has(call("profile_stop"), "nothing is being recorded"));
+    const std::string refused = call("profile_start", R"({"target":"tiny"})");
+    EXPECT_TRUE(has(refused, "\"ok\":false") && has(refused, "isn't optimized") && has(refused, "anyway")) << refused;
+    EXPECT_THROW(app.find("profileProblem"), std::exception) << "no dialog";
+    EXPECT_FALSE(fs::exists(project.exe()));
+
+    // Anyway. It doesn't end by itself.
+    const std::string started = call("profile_start", R"({"target":"tiny","anyway":true,"waitSeconds":1})");
+    EXPECT_TRUE(has(started, "\"ok\":true") && has(started, "profile_stop")) << started;
+    EXPECT_TRUE(has(call("profile_start", R"({"target":"tiny","anyway":true})"), "already"));
+    ASSERT_TRUE(programSays(app, "mode load")) << texts(app);
+    EXPECT_TRUE(has(call("profile_list"), "\"state\":\"recording\"")) << call("profile_list");
+    ::Sleep(2000);
+    const std::string stopped = call("profile_stop");
+    EXPECT_TRUE(has(stopped, "\"state\":\"done\"") && has(stopped, " tiny\"")) << stopped;
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() {
+        bool there = false;
+        for (const guitest::DrawnItem& item : app.items("documentTabs")) {
+            there = there || (item.kind == "tab" && item.text.find("tiny.ctprofile") != std::string::npos);
+        }
+        return there;
+    }));
+    EXPECT_EQ(selectedTab(app), "main.cpp") << "the new tab is behind it";
+    EXPECT_FALSE(::DeleteFileW(project.exe().c_str())) << "it goes on running";
+
+    const std::string report = call("profile_report");
+    EXPECT_TRUE(has(report, "isn't optimized")) << report;
+    const std::size_t loops = report.find("\"loops\":[");
+    ASSERT_NE(loops, std::string::npos) << report;
+    const std::string first = report.substr(loops, report.find('}', loops) - loops);
+    EXPECT_TRUE(has(first, "\"function\":\"burn\"") && has(first, "for (int i = 0; i < 100000; ++i)") && has(first, "\"line\":7")) << report;
+    const std::string burn = call("profile_report", R"({"function":"burn"})");
+    EXPECT_TRUE(has(burn, "\"callers\":[{\"name\":\"main\"") && has(burn, "kept = kept * 3 + 1;")) << burn;
+    EXPECT_TRUE(has(call("profile_start", R"({"anyway":true})"), "something runs")) << "the program still does";
+    client.call("run_command", R"({"id":"debug.stop"})");
+    ASSERT_TRUE(programSays(app, "tiny.exe stopped", std::chrono::seconds(10)));
+
+    // One that is stopped while it is built, and one that doesn't build.
+    EXPECT_TRUE(has(call("profile_start", R"({"target":"nothing","anyway":true})"), "nothing"));
+    project.write("main.cpp", "int main() { return missing; }\n");
+    const std::string broken = call("profile_start", R"({"anyway":true})");
+    EXPECT_TRUE(has(broken, "\"state\":\"failed\"") && has(broken, "build did not succeed")) << broken;
+    EXPECT_TRUE(has(call("profile_list"), "\"state\":\"failed\""));
+
+    // To its own end, waited for: it may be over before a sample is taken.
+    project.write("main.cpp", "#include <cstdio>\nvolatile unsigned long long kept = 0;\nint main() {\n    for (long long i = 0; i < 600000000; ++i) { kept = kept + 1; }\n    return 0;\n}\n");
+    const std::string whole = call("profile_start", R"({"anyway":true})");
+    EXPECT_TRUE(has(whole, "\"state\":\"done\"")) << whole << texts(app);
+    EXPECT_EQ(project.kept(".ctprofile").size(), 2u);
+    EXPECT_TRUE(has(call("profile_report"), "for (long long i = 0; i < 600000000; ++i)"));
+    ASSERT_TRUE(app.closeWindow());
+}
+
 TEST(CodetoolsProfileMcp, AStoredProfileOpensAsATab) {
     ProfileProject project;
     storeProfile(project);

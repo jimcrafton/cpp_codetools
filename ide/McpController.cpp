@@ -961,7 +961,7 @@ namespace codetools
         }
         // One short line per call: the tool and what it acts on.
         std::string subject;
-        for (const char* key : {"path", "id", "exe", "file", "expression", "name", "function", "profile"})
+        for (const char* key : {"path", "id", "exe", "file", "expression", "name", "function", "profile", "target"})
         {
             if (subject.empty())
             {
@@ -993,9 +993,23 @@ namespace codetools
             return mcp::errorResult(refused);
         }
         OutputController::append(who + name + (subject.empty() ? "" : " " + subject));
-        if (name == "find_references" || name == "rename_symbol" || name == "workspace_symbols" || name == "search_files" || name.rfind("git_", 0) == 0 || name.rfind("profile_", 0) == 0)
+        if (name == "find_references" || name == "rename_symbol" || name == "workspace_symbols" || name == "search_files" || name.rfind("git_", 0) == 0 || name == "profile_list" || name == "profile_report")
         {
+            if (name == "profile_list" && argInt(args, "waitSeconds", 0) > 0)
+            {
+                profileResult(0, argInt(args, "waitSeconds", 0));   // what came of it is in the list
+            }
             return finishSymbols(name, args, callGuarded(name, args));
+        }
+        if (name == "profile_start" || name == "profile_stop")
+        {
+            mcp::JsonReply asked = runOnUi(name, args);
+            const json5::value id = mcp::jget(asked.doc(), "recordingId");
+            if (!id.is_number())
+            {
+                return asked;   // refused
+            }
+            return profileResult(static_cast<unsigned long long>(id.get<double>()), argInt(args, "waitSeconds", kProfileWaitSeconds));
         }
         if (name == "format_document")
         {
@@ -1186,6 +1200,14 @@ namespace codetools
             if (name == "profile_list" || name == "profile_report")
             {
                 return startProfileQuery(name, args);
+            }
+            if (name == "profile_start")
+            {
+                return startProfile(args);
+            }
+            if (name == "profile_stop")
+            {
+                return stopProfile();
             }
             if (name == "diagram_edit")
             {

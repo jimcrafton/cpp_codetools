@@ -129,10 +129,15 @@ longer. Sources you hadn't committed when you profiled are copied to a `.sources
 after you edit them; they are deleted with the profile, so rename both. The profile itself has no source text. It holds the paths of your source files, so think of that before you pass one on. `latest.diagsession` is the raw recording of the last
 one; Visual Studio opens it.
 
-This needs Visual Studio with its C++ tools and profiling tools on this computer (tested with 2026). Only you can start it: Claude and other MCP clients can't.
+This needs Visual Studio with its C++ tools and profiling tools on this computer (tested with 2026).
 
-Claude can read the kept profiles, though: ask it "why is this slow?" after recording one. It sees the hottest functions, files and loops, and the lines
-of a function with their source text, without a Profile tab being open.
+**Claude can do this too.** Ask it "why is this slow?". It builds and records a program of the open folder with the launch settings you gave it, then reads the
+hottest functions, files and loops, and the lines of a function with their source text. After a change it can record again and tell you what that brought.
+
+- You see the recording as if you had started it, and can stop it. The profile opens as a tab behind the one you are working in.
+- It is asked for like the debugger: the Claude panel asks you once in a conversation, other MCP clients need the Standard policy.
+- No dialog opens for it. A build whose numbers would mislead is refused, unless Claude asks for that build anyway; it never adds a preset.
+- It can't stop a recording that you started.
 
 ## Make an installer
 

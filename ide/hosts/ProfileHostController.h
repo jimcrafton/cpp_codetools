@@ -37,6 +37,9 @@ namespace codetools
         unsigned long long startProfileQuery(const scripting::ProfileQuery& query) override;
         bool profileReady(unsigned long long id) override;
         std::string profileAnswer(unsigned long long id) override;
+        unsigned long long startProfiling(const scripting::ProfileStart& start) override;
+        void stopProfiling() override;
+        scripting::ProfileRecording profileRecording(unsigned long long id) override;
 
     protected:
         void beforeDestruction() override;
