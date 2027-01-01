@@ -106,6 +106,7 @@ namespace codetools
     {
         cancel_ = true;
         closing_ = false;
+        gate_->end("codetools is closing");
         watcher_.reset();
         for (std::thread* thread : { &worker_, &browser_ })
         {
@@ -383,6 +384,7 @@ namespace codetools
         watch();
         showState();
         step();
+        openGate();
     }
 
     void HostFolderController::watch()
@@ -478,6 +480,7 @@ namespace codetools
         stuck_ = false;
         showState();
         step();
+        openGate();
     }
 
     // ---- the work ----
@@ -768,8 +771,40 @@ namespace codetools
             handle(work, done);
         }
         showState();
+        openGate();
         step();
         closeAfterSending();
+    }
+
+    void HostFolderController::sendAll()
+    {
+        gate_->begin();
+        sync_ = true;
+        stuck_ = false;
+        step();
+        openGate();
+    }
+
+    void HostFolderController::openGate()
+    {
+        if (!gate_->waiting() || asking_)
+        {
+            return;
+        }
+        if (!connected())
+        {
+            gate_->end("not connected to the folder's host");
+        }
+        else if (stuck_)
+        {
+            gate_->end("not everything is on " + open_->name + ": " + stuckWhy_);
+        }
+        else if (!working_ && !sync_ && pending_.empty() && settles_.empty() && answered_.empty())
+        {
+            const std::vector<std::string> both = conflicts();
+            gate_->end(both.empty() ? "" : both.front() + (both.size() == 1 ? " was" : " and " + std::to_string(both.size() - 1) + " more were") + " changed here and on " +
+                                               open_->name + ". Merge first, then build again");
+        }
     }
 
     void HostFolderController::openingFinished(const Work& work, const Done& done)
@@ -837,6 +872,7 @@ namespace codetools
             stuck_ = !done.ready || connectedTo(*open_);
             if (stuck_)
             {
+                stuckWhy_ = result.error;
                 say(title() + ": " + result.error);
             }
             return;
@@ -844,7 +880,9 @@ namespace codetools
         const std::uint64_t id = open_->id;
         if (result.askFiles != 0)
         {
+            asking_ = true;
             const bool yes = askLarge(*open_, result);
+            asking_ = false;
             if (open_ != nullptr && open_->id == id)
             {
                 for (const auto& [path, structure] : work.paths)
@@ -854,6 +892,7 @@ namespace codetools
                 open_->large = yes;
                 sync_ = true;
                 stuck_ = !yes;
+                stuckWhy_ = "the files there weren't to be copied";
                 if (yes)
                 {
                     workspace_->setHostFolder({ open_->host, open_->path, true });
@@ -879,7 +918,9 @@ namespace codetools
         }
         if (!result.askDeletes.empty())
         {
+            asking_ = true;
             askDeletes(result.askDeletes);
+            asking_ = false;
         }
         if (open_ == nullptr || open_->id != id)
         {
@@ -946,7 +987,8 @@ namespace codetools
                 OutputController::append("    " + what + "and " + std::to_string(paths.size() - kMaxNamed) + " more");
             }
         };
-        if (work.sync && result.error.empty() && result.askFiles == 0)
+        const bool nothing = result.fetched.empty() && result.sent.empty() && result.deleted.empty() && result.removed.empty() && result.conflicts.empty();
+        if (work.sync && result.error.empty() && result.askFiles == 0 && !(nothing && gate_->waiting()))   // a build says what it does itself
         {
             say(title() + ": " + counted(result.fetched.size(), "file") + " copied from " + host + ", " + std::to_string(result.sent.size()) + " sent there" +
                 (result.conflicts.empty() ? "" : ", " + std::to_string(result.conflicts.size()) + " changed on both sides") + (result.notes.empty() ? "" : ". Output says what was left out"));

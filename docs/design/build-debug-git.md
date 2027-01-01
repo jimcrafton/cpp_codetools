@@ -48,6 +48,12 @@ just those files, by the same rules as `sync()` (both use `bring()`). The watch 
 our own writes is recognised by the stamp. Files with unsaved edits are given to `setBusy()`: they are postponed, not replaced, so the later save finds
 the conflict and the merge editor opens instead of a "reload?" question.
 
+It is built where it is: `RemoteCMakeBackend` with `Options::inPlace` has the folder itself as its source, and pushes nothing. `BuildController` is told
+by `setFolder(folder, livesOn)` that only that host builds it; without the connection there is no backend (`waitsForHost()`). Before a run,
+`onStarting` makes `HostFolderController::sendAll()` compare both sides; the build's thread waits at the `remote::SaveGate` until that is done, or
+has failed. The gate is there so that the build's thread needs nothing of the controller, which may go first. `buildsThere()` is what keeps MCP
+and scripts out, also while the host isn't connected.
+
 That a folder is a host's copy is in the private state (`PrivateState::hostFolder`), never in the folder:
 otherwise a cloned project could name a host's folder to write into.
 
@@ -60,7 +66,7 @@ Run on Host builds the same way, then hands the program to `HostWorkController`:
 sends it to a folder of its own, and it is started there: in a terminal (below), or by `remote::HostProcess` with its output in the same tab. The agent keeps a list of what it was sent
 (hash, size, time) beside the work folder, which is how it tells a file changed on the host from one that is only old.
 
-F5 and Ctrl+F5 start a program on the host when it was built there (`RunTarget`'s `makeHostPlan` keeps it inside the project's work folder) or is a
+F5 and Ctrl+F5 start a program on the host when it was built there (`RunTarget`'s `makeHostPlan` keeps it inside the project's work folder, or the folder opened on the host) or is a
 Linux program built here. For F5, `HostWorkController` asks the host what debuggers it has (`remote/debuggers.h`), makes a `dbg::DapSession` over the
 agent, and hands it over with `onDebugReady`. While connected, `run.start`, `debug.continue` and `debug.restart` are host commands
 (`Command::usesHost`): what they start is known only after the build, and a script or MCP may not start anything there.

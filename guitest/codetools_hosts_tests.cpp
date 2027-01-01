@@ -476,6 +476,73 @@ TEST_F(HostsGui, ACheckoutOnTheHostUpdatesTheExplorerAndTheTabs) {
     EXPECT_EQ(there("git status --porcelain"), "");
 }
 
+// RH-6d: "F5 stops in a program of a host folder", built in that folder, with what was just typed.
+TEST_F(HostsGui, AProgramOfAHostFolderIsBuiltAndDebuggedThere) {
+    if (!canDebugThere()) {
+        GTEST_SKIP() << "no WSL, or no cmake, g++ and gdb in it";
+    }
+    const auto there = [&](const std::string& script) { return wslssh::outputOf("wsl.exe -e sh -c \"cd " + home_ + "/tiny && " + script + "\""); };
+    const std::string text = "#include <cstdio>\nint main() {\n    int seven = 7;\n    std::printf(\"seven is %d\\n\", seven);\n    return 5;\n}\n";
+    writeTiny(text);
+    const std::string folder = (root_ / "folder").generic_string();
+    wslssh::outputOf("wsl.exe -e sh -c \"mkdir -p " + home_ + "/tiny && cp $(wslpath -u '" + folder + "')/CMakeLists.txt $(wslpath -u '" + folder + "')/main.cpp " + home_ + "/tiny\"");
+    there("git init -q -b main . && git add -A && git -c user.name=t -c user.email=t@t commit -qm one");
+    const std::vector<std::string> all = arguments("Here = wsl", {}, false);
+    std::ofstream(root_ / "settings.json5") << "{ remote: { hosts: \"Here = wsl\", programsInTerminal: false }, explorer: { defaultView: \"Files\" } }\n";
+    guitest::App app(CODETOOLS_EXE, all);
+    const auto pick = [&](const std::wstring& wanted) {
+        ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("quickPickText").visible; }));
+        ::Sleep(300);   // the one before is gone
+        app.type(wanted);
+        app.pressKey(VK_RETURN);
+    };
+    app.chooseMenuItem("menuBar", "File", "Open Folder on Host...");
+    pick(L"Here");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(questioned(app));
+    app.pressKey('Y');
+    pick(L"tiny");
+    ASSERT_FALSE(HasFatalFailure());
+    ::Sleep(500);
+    pick(L"Open tiny");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.messageBoxText().find("saves into the folder on the host") != std::string::npos; })) << app.messageBoxText();
+    app.pressKey('Y');
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "main.cpp"); return true; }));
+    EXPECT_FALSE(app.find("toolbar.buildHost").visible) << "it is built on its host: there is no choice";
+    app.doubleClickRow("explorerTree", "main.cpp");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == text; })) << app.textOf("cppEditorText");
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    for (int i = 1; i < 4; ++i) {
+        app.key(VK_DOWN);
+    }
+    app.key(VK_F9);
+    app.key(VK_END, true);
+    app.type(L"// unsaved");
+
+    app.key(VK_F5);
+    ASSERT_TRUE(debugger(app, "main.cpp:4")) << app.textOf("debugStatus") << "\n" << app.textOf("outputText") << "\n" << app.textOf("buildOutput");
+    EXPECT_EQ(there("tail -n 1 main.cpp"), "// unsaved") << "F5 saves, and the build waits for it";
+    EXPECT_NE(app.textOf("buildOutput").find("In " + home_ + "/tiny on Here"), std::string::npos) << app.textOf("buildOutput");
+    app.key(VK_F5);
+    EXPECT_TRUE(debugger(app, "Exited")) << app.textOf("debugStatus");
+    EXPECT_EQ(wslssh::outputOf("wsl.exe -e ls -A " + home_ + "/.codetools"), "agent\n") << "nothing is pushed";
+    EXPECT_EQ(there("git status --porcelain"), " M main.cpp\n");
+    EXPECT_EQ(app.property("statusFolder", "text"), "\"tiny [Here]\"");
+
+    // Without its host it isn't built at all, and with it again at once.
+    app.chooseMenuItem("menuBar", "Tools", "Disconnect from Host");
+    ASSERT_TRUE(says(app, "Disconnected from Here."));
+    app.chooseMenuItem("menuBar", "Build", "Build");
+    EXPECT_TRUE(says(app, "This folder is built on Here: connect first"));
+    choose(app, "Connect to Host...", L"Here");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(says(app, "tiny [Here]: 0 files copied from Here, 0 sent there"));
+    app.key(VK_F5, true);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return app.textOf("programText").find("== tiny exited with code 5") != std::string::npos; })) << app.textOf("programText") << "\n" << app.textOf("outputText");
+}
+
 // RH-5: Linux code has no false errors while it is built on the host, and is this computer's again after that.
 TEST_F(HostsGui, LinuxCodeIsReadAsTheHostReadsItWhileItBuildsThere) {
     if (!canDebugThere()) {

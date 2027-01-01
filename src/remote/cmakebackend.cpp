@@ -170,8 +170,8 @@ std::vector<build::Diagnostic> HostOutputParser::finish() {
 
 RemoteCMakeBackend::RemoteCMakeBackend(Options options)
     : options_(std::move(options)),
-      workFolder_(options_.info.home + "/.codetools/work/" + options_.work),
-      source_(workFolder_ + "/" + kSourceArea),
+      root_(options_.inPlace.empty() ? options_.info.home + "/.codetools/work/" + options_.work : options_.inPlace),
+      source_(options_.inPlace.empty() ? root_ + "/" + kSourceArea : root_),
       map_(options_.folder, source_),
       cache_(cacheOf(options_.folder, options_.host)) {
     reload();
@@ -239,18 +239,32 @@ std::string RemoteCMakeBackend::buildFolder(const std::string& choice) const {
     return configureOf(choice).hostBinaryDir;
 }
 
-bool RemoteCMakeBackend::prepare(const std::string& choice, build::Environment&, const std::function<void(const std::string&)>& say, std::string& error) {
-    cancel_ = false;
-    const std::string folder = buildFolder(choice);
-    if (folder.rfind(workFolder_ + "/", 0) != 0) {
-        error = "this preset can't be built on " + options_.host + ": its binaryDir is " + (folder.empty() ? "not set" : folder) + ", and codetools builds only inside " + workFolder_;
+bool RemoteCMakeBackend::mayBuildIn(const std::string& folder) const {
+    if (folder.rfind(root_ + "/", 0) != 0) {
         return false;
     }
+    const std::string first = folder.substr(root_.size() + 1, folder.find('/', root_.size() + 1) - root_.size() - 1);
+    return options_.inPlace.empty() || (first != ".git" && first != ".codetools");
+}
+
+bool RemoteCMakeBackend::staysInPlace(const std::string& folder, std::string& error) const {
+    const HostOutput real = runOnHost(options_.agent, {"sh", "-c", "p=$1; while ! [ -e \"$p\" ] && ! [ -L \"$p\" ]; do p=${p%/*}; done; cd -- \"$p\" && pwd -P", "sh", folder}, options_.info.home,
+                                      cancel_, kMaxSmall);
+    const std::string path = real.out.substr(0, real.out.find('\n'));
+    if (real.ok() && (path == root_ || path.rfind(root_ + "/", 0) == 0)) {
+        return true;
+    }
+    error = !real.problem.empty() ? options_.host + ": " + real.problem
+                                  : "not built: a link in " + folder + " leads to " + (path.empty() ? "nothing" : path) + ", and codetools builds only inside " + root_;
+    return false;
+}
+
+bool RemoteCMakeBackend::push(const std::function<void(const std::string&)>& say, std::string& error) {
     FileList list = filesOf(options_.folder, options_.git.get(), cancel_, error);
     if (!error.empty()) {
         return false;
     }
-    const PushResult pushed = push(*options_.agent, options_.work, kSourceArea, list.files, sums_, cancel_, {});
+    const PushResult pushed = remote::push(*options_.agent, options_.work, kSourceArea, list.files, sums_, cancel_, {});
     if (!pushed.conflicts.empty()) {
         for (const std::string& file : pushed.conflicts) {
             say("changed on " + options_.host + ": " + file);
@@ -269,6 +283,30 @@ bool RemoteCMakeBackend::prepare(const std::string& choice, build::Environment&,
         say(note);
     }
     say("Pushed to " + options_.host + ": " + std::to_string(pushed.sent.size()) + " sent, " + std::to_string(pushed.removed.size()) + " deleted");
+    return true;
+}
+
+bool RemoteCMakeBackend::prepare(const std::string& choice, build::Environment&, const std::function<void(const std::string&)>& say, std::string& error) {
+    cancel_ = false;
+    if (!options_.inPlace.empty()) {
+        if (options_.settled && !options_.settled(cancel_, error)) {
+            return false;
+        }
+        reload();   // the presets may have come just now
+    }
+    const std::string folder = buildFolder(choice);
+    if (!mayBuildIn(folder)) {
+        error = "this preset can't be built on " + options_.host + ": its binaryDir is " + (folder.empty() ? "not set" : folder) + ", and codetools builds only inside " + root_;
+        return false;
+    }
+    if (!options_.inPlace.empty()) {
+        if (!staysInPlace(folder, error)) {
+            return false;
+        }
+        say("In " + root_ + " on " + options_.host);
+    } else if (!push(say, error)) {
+        return false;
+    }
     const HostOutput has = runOnHost(options_.agent, {"sh", "-c", "command -v cmake >/dev/null && echo cmake; command -v ninja >/dev/null && echo ninja; getconf _NPROCESSORS_ONLN"},
                                      options_.info.home, cancel_, kMaxSmall);
     if (!has.problem.empty()) {
@@ -303,8 +341,10 @@ bool RemoteCMakeBackend::needsConfigure(const std::string& choice) const {
 
 std::vector<std::string> RemoteCMakeBackend::configureCommand(const std::string& choice) {
     const build::ConfigurePreset configure = configureOf(choice);
-    runOnHost(options_.agent, {"sh", "-c", "mkdir -p \"$1/.cmake/api/v1/query\" && : > \"$1/.cmake/api/v1/query/codemodel-v2\"", "sh", configure.hostBinaryDir}, options_.info.home,
-              cancel_, kMaxSmall);
+    // A new build folder in the user's own is one that git ignores: else it would be copied here, and show up in git status.
+    runOnHost(options_.agent, {"sh", "-c", "[ \"$2\" = no ] || [ -e \"$1\" ] || { mkdir -p \"$1\" && echo '*' > \"$1/.gitignore\"; }; "
+                                           "mkdir -p \"$1/.cmake/api/v1/query\" && : > \"$1/.cmake/api/v1/query/codemodel-v2\"",
+                               "sh", configure.hostBinaryDir, options_.inPlace.empty() ? "no" : "yes"}, options_.info.home, cancel_, kMaxSmall);
     std::vector<std::string> args{"cmake"};
     if (configure.builtIn) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -379,7 +419,7 @@ bool RemoteCMakeBackend::isInside(const fs::path& folder) const {
 void RemoteCMakeBackend::fetchReply(const std::string& choice) {
     const std::string folder = buildFolder(choice);
     const fs::path here = buildDir(choice);
-    if (folder.rfind(workFolder_ + "/", 0) != 0 || !isInside(here / ".cmake" / "api" / "v1")) {
+    if (!mayBuildIn(folder) || !isInside(here / ".cmake" / "api" / "v1")) {
         return;
     }
     const fs::path api = here / ".cmake" / "api" / "v1";

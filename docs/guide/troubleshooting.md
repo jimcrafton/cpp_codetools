@@ -34,6 +34,8 @@ compile commands. If it stays, Output says why after "remote:". Building again p
 **My change isn't on the host.** The status bar says what waits. Without a connection, use Tools > Connect to Host...; if it says *changed on both sides*,
 use Tools > Merge Changes on Host.... Output lists files that aren't sent, such as those git ignores there.
 
+**"This folder is built on ...: connect first".** The open folder is a copy of one on a host, and only that host builds it. Use Tools > Connect to Host....
+
 **A change on the host doesn't show up here.** Output says so when the host can't tell codetools of changes: they then come within several seconds
 instead of at once. That is so on network drives, on Windows' own drives in WSL (`/mnt/c`), and when Linux has no more file watches
 (`fs.inotify.max_user_watches`). A file that a program keeps open for writing comes once it is closed. What git ignores there never comes.

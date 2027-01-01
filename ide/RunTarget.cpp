@@ -253,13 +253,13 @@ namespace codetools
     }
 
     std::optional<HostPlan> makeHostPlan(const build::TargetInfo& target, const LaunchSettings& settings, const std::filesystem::path& folder,
-                                         const std::string& work, std::string& error)
+                                         const std::string& root, const std::string& source, std::string& error)
     {
         HostPlan plan;
         plan.exe = build::normalPosixPath(target.artifact);
-        if (plan.exe.rfind(work + "/", 0) != 0)
+        if (plan.exe.rfind(root + "/", 0) != 0)
         {
-            error = target.artifact + " is not in the project's work folder on the host";
+            error = target.artifact + " is not in the project's folder on the host";
             return std::nullopt;
         }
         for (const std::string& entry : settings.env)
@@ -273,7 +273,7 @@ namespace codetools
         plan.cwd = plan.exe.substr(0, plan.exe.rfind('/'));
         if (!settings.cwd.empty())
         {
-            plan.cwd = remote::PathMap(folder, work + "/" + remote::kSourceArea).toRemote(workingFolder(settings.cwd, folder));
+            plan.cwd = remote::PathMap(folder, source).toRemote(workingFolder(settings.cwd, folder));
             if (plan.cwd.empty())
             {
                 error = "The working folder is not in the project, so the host doesn't have it: " + settings.cwd;

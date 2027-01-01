@@ -726,7 +726,9 @@ add_library(remote STATIC
     src/remote/push.cpp
     src/remote/folder.cpp
     src/remote/copy.cpp
+    src/remote/savegate.cpp
     include/remote/copy.h
+    include/remote/savegate.h
     include/remote/folder.h
     src/remote/elf.cpp
     src/remote/process.cpp

@@ -312,7 +312,7 @@ the host, and when the host or a preset is picked. A build never waits for it.
 
 ### Opening a folder on the host (RH-6)
 
-*Designed and approved 2026-12-31. Built: the agent's part (RH-6a), opening, saving and merging in the IDE (RH-6b), and changes made on the host (RH-6c).*
+*Designed and approved 2026-12-31. Built: the agent's part (RH-6a), opening, saving and merging in the IDE (RH-6b), changes made on the host (RH-6c), and building and debugging there (RH-6d).*
 
 **Goal:** open `/home/me/project` on a connected host and work in it as in a folder here: edit, save, search, navigate, git, build, F5.
 
@@ -441,6 +441,21 @@ and 20 deletions; 6a to 6d first, git on the host (6e) after them.
 - **Not seen:** a file that a program keeps open for writing, until it is closed; changes only in git's index.
 - Tests: `agent_tests` (`AgentWatch`), `remote_tests` (`RemoteWatch`), a GUI test with a `git switch` on the host.
 
+**As built (RH-6d, 2026-12-31):**
+
+- `RemoteCMakeBackend` with `inPlace` builds in the folder itself; `remote::SaveGate` makes the build wait for the saves. How they work together:
+  `design/build-debug-git.md`, "A folder on a host".
+- Before each build both sides are compared in full, so also what another program changed a moment ago is there. A file changed on both sides, or one that can't be
+  sent, stops the build.
+- **Stricter than a build in a terminal:** the build folder must be inside the project, not in `.git` or `.codetools`, and not behind a link that leads out. An
+  in-source build is refused, as for a pushed project.
+- A build folder that codetools makes gets a `.gitignore` with `*`. Without it, git would list its files until CMake has written its cache, and they
+  would be copied here.
+- Only CMake projects. A bob project in a host's folder is still built on this computer, as bob's own programs run here.
+- Claude and scripts can't start a build or a program there, as in RH-3.
+- **Not yet:** the explorer's Products tab stays empty for such a folder, and without a connection the editors use this computer's flags.
+- Tests: `remote_tests` (`RemoteBuildInPlace`), a GUI test (F5 with unsaved text in a host folder).
+
 ## Security (extends `ide-mcp-security.md`)
 
 - Hosts live in the **user's** settings, never in the project's folder. Opening a project must not cause a connection; the first connection per project asks, and says that a helper program will be installed.
@@ -461,7 +476,7 @@ and 20 deletions; 6a to 6d first, git on the host (6e) after them.
 | **RH-3 Build** | `build::Runner`, `RemoteCMakeBackend`, preset host name, path-mapped problems, cancel | Medium | A compile error on Linux is a squiggle on Windows; Cancel leaves nothing running there |
 | **RH-4 Run and debug** | `IDebugSession`, `DapSession`, remote F5 / Ctrl+F5, program input, core dumps | Large | F5 stops at a breakpoint in a Linux program with both LLDB and GDB; panels and MCP debug tools work |
 | **RH-5 Linux-aware editing** | Header cache, translated compile commands | Medium | No false errors in a POSIX source file |
-| **RH-6 Remote folders** | Files and git live on the host, a synced copy here (see "Opening a folder on the host"); RH-6a to RH-6c built | Very large | Its own steps, RH-6a to RH-6e |
+| **RH-6 Remote folders** | Files and git live on the host, a synced copy here (see "Opening a folder on the host"); RH-6a to RH-6d built | Very large | Its own steps, RH-6a to RH-6e |
 
 RH-0 to RH-3 are in order. RH-4's interface extraction can start any time, and so can RH-1's POSIX `Process`. RH-5 needs RH-3.
 

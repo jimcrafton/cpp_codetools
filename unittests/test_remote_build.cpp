@@ -5,6 +5,7 @@
 
 #include <remote/cmakebackend.h>
 #include <remote/debuggers.h>
+#include <remote/savegate.h>
 
 #include <cpptools/compileflags.h>
 #include <cpptools/parser.h>
@@ -349,6 +350,98 @@ TEST_F(RemoteBuild, WhatCantBeBuiltThereSaysWhy) {
     ASSERT_EQ(session_.selected(), "default-debug");
     EXPECT_TRUE(run(build::Action::Build).succeeded) << outputOf(session_);
     EXPECT_EQ(there("out/build/default-debug/tiny"), "seven 7");
+}
+
+// RH-6d: a folder opened on the host is built where it is. Nothing is pushed.
+class RemoteBuildInPlace : public RemoteBuild {
+protected:
+    void SetUp() override {
+        RemoteBuild::SetUp();
+        if (IsSkipped() || HasFatalFailure()) {
+            return;
+        }
+        // What the copy here has, there.
+        there("mkdir -p lib && cp $(wslpath -u '" + project_.path().generic_u8string() + "')/CMake* .");
+        there("printf 'int helper() { return missing; }\\n' > lib/helper.cpp && printf 'int helper();\\nint main() { return helper(); }\\n' > main.cpp");
+        there("git init -q . && git add -A && git -c user.name=t -c user.email=t@t commit -qm one");
+        RemoteCMakeBackend::Options options;
+        options.folder = project_.path();
+        options.host = "Here";
+        options.info.system = "Linux";
+        options.info.machine = "x86_64";
+        options.info.home = home_.folder();
+        options.agent = std::shared_ptr<Agent>(std::shared_ptr<Agent>(), &host_->agent);
+        options.work = "proj";
+        options.builtinHeaders = CLANG_HEADERS;
+        options.inPlace = home_.folder() + "/mine";
+        options.settled = [this](const std::atomic<bool>& cancel, std::string& error) { return gate_.wait(cancel, error); };
+        session_.setFolder(project_.path(), std::make_shared<RemoteCMakeBackend>(options));
+        ASSERT_TRUE(session_.select("linux"));
+    }
+    std::string there(const std::string& script) { return wsl("mkdir -p " + home_.folder() + "/mine && cd " + home_.folder() + "/mine && " + script); }
+
+    SaveGate gate_;
+};
+
+TEST_F(RemoteBuildInPlace, TheUsersOwnFolderIsBuiltOnceTheSavesAreThere) {
+    gate_.begin();
+    std::string error;
+    ASSERT_TRUE(session_.start(build::Action::Build, "all", error)) << error;
+    EXPECT_FALSE(session_.waitIdle(std::chrono::milliseconds(500))) << "a save is still on its way";
+    EXPECT_EQ(there("ls"), "CMakeLists.txt\nCMakePresets.json\nlib\nmain.cpp");
+    gate_.end("");
+    ASSERT_TRUE(session_.waitIdle(std::chrono::seconds(90)));
+    EXPECT_FALSE(session_.status().succeeded);
+    std::vector<build::Diagnostic> problems = session_.diagnostics();
+    problems.erase(std::remove_if(problems.begin(), problems.end(), [](const build::Diagnostic& d) { return d.severity != build::Severity::Error; }), problems.end());
+    ASSERT_EQ(problems.size(), 1u) << outputOf(session_);
+    EXPECT_EQ(problems[0].file, project_.path() / "lib" / "helper.cpp");
+
+    there("printf 'int helper() { return 7; }\\n' > lib/helper.cpp");
+    EXPECT_TRUE(run(build::Action::Build).succeeded) << outputOf(session_);
+    EXPECT_EQ(there("out/linux/tiny; echo $?"), "7");
+    EXPECT_EQ(wsl("ls -A " + home_.folder() + "/.codetools"), "agent") << "nothing is pushed";
+    EXPECT_EQ(there("git status --porcelain"), " M lib/helper.cpp") << "git doesn't see the build folder";
+    const std::vector<build::TargetInfo> targets = session_.targets();
+    ASSERT_EQ(targets.size(), 2u);
+    EXPECT_EQ(targets[0].artifact, home_.folder() + "/mine/out/linux/tiny");
+    EXPECT_TRUE(run(build::Action::Clean).succeeded);
+
+    // Not everything could be sent: nothing is built.
+    gate_.begin();
+    gate_.end("main.cpp was changed here and on Here");
+    EXPECT_FALSE(run(build::Action::Build).succeeded);
+    EXPECT_NE(outputOf(session_).find("main.cpp was changed here and on Here"), std::string::npos) << outputOf(session_);
+    EXPECT_EQ(there("ls out/linux/tiny 2>/dev/null || echo none"), "none");
+
+    // Cancelled while it waits.
+    gate_.begin();
+    ASSERT_TRUE(session_.start(build::Action::Build, "all", error)) << error;
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    session_.cancel();
+    EXPECT_TRUE(session_.waitIdle(std::chrono::seconds(10)));
+    EXPECT_TRUE(session_.status().cancelled);
+}
+
+TEST_F(RemoteBuildInPlace, NothingIsBuiltOutsideTheFolder) {
+    ASSERT_TRUE(session_.select("home"));
+    EXPECT_FALSE(run(build::Action::Configure).succeeded);
+    EXPECT_NE(outputOf(session_).find("codetools builds only inside " + home_.folder() + "/mine"), std::string::npos) << outputOf(session_);
+    // A link leads out, or nowhere.
+    ASSERT_TRUE(session_.select("linux"));
+    for (const char* to : {"../elsewhere", "../nowhere"}) {
+        there("mkdir -p ../elsewhere && rm -rf out && ln -s " + std::string(to) + " out");
+        EXPECT_FALSE(run(build::Action::Configure).succeeded) << to;
+        EXPECT_NE(outputOf(session_).find("a link in "), std::string::npos) << outputOf(session_);
+    }
+    EXPECT_EQ(there("ls -A ../elsewhere; ls -d ../nowhere 2>/dev/null || echo none"), "none");
+    // git's own folder.
+    for (const char* inside : {".git/b", ".codetools/b", "."}) {
+        there("rm -f out");
+        project_.write("CMakePresets.json", std::string("{\"version\": 3, \"configurePresets\": [{\"name\": \"linux\", \"generator\": \"Ninja\", \"binaryDir\": \"${sourceDir}/") + inside + "\"}]}");
+        EXPECT_FALSE(run(build::Action::Configure).succeeded) << inside;
+    }
+    EXPECT_EQ(there("ls -d .git/b .codetools CMakeCache.txt 2>/dev/null || echo none"), "none");
 }
 
 // F5 on the host: what was built there stops on the line of the file here, with its arguments, folder and variables.

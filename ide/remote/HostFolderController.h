@@ -6,6 +6,7 @@
 #include <remote/agent.h>
 #include <remote/copy.h>
 #include <remote/folder.h>
+#include <remote/savegate.h>
 
 #include <newui/controllers.h>
 #include <newui/delegate.h>
@@ -51,11 +52,16 @@ namespace codetools
         bool keepsConnection(const std::string& folder) const;
 
         bool isOpen() const { return open_ != nullptr; }
+        bool connected() const { return open_ != nullptr && connectedTo(*open_); }   // to its host
         std::string title() const;    // "project [Dev box]"; empty: the open folder isn't a host's
         std::string status() const;   // with what waits
         std::string hostName() const { return open_ != nullptr ? open_->name : std::string(); }
         std::string hostPath() const { return open_ != nullptr ? open_->path : std::string(); }
         newui::Delegate<HostFolderController> onStatusChanged;
+
+        // Before a build on the host: compares both sides and sends what waits. The gate opens once the host has everything, or with why it hasn't.
+        void sendAll();
+        const std::shared_ptr<remote::SaveGate>& gate() const { return gate_; }
 
         // The files changed on both sides, as paths in the folder.
         std::vector<std::string> conflicts() const;
@@ -148,6 +154,7 @@ namespace codetools
         bool askLarge(const Project& project, const remote::HostCopy::Result& result);
         void askDeletes(const std::vector<std::string>& paths);
         void report(const Work& work, const remote::HostCopy::Result& result);
+        void openGate();   // when there is nothing more to wait for
         void closeAfterSending();
         bool askToClose();
         std::size_t waitingCount() const;
@@ -171,6 +178,9 @@ namespace codetools
         std::unique_ptr<newui::FileWatcher> watcher_;
         bool sync_ = false;                  // compare everything
         bool stuck_ = false;                 // the last work failed: not again until something changes
+        std::string stuckWhy_;
+        bool asking_ = false;                // a question about the last work is open
+        const std::shared_ptr<remote::SaveGate> gate_ = std::make_shared<remote::SaveGate>();
         std::map<std::string, bool> pending_;
         std::set<std::string> waiting_;      // to be sent, found without a connection
         std::set<std::string> held_;         // deleted here; the user hasn't said whether there too

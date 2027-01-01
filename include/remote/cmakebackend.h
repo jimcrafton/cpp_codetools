@@ -1,5 +1,6 @@
 // Builds the open CMake project on a host (docs/remote-host-plan.md, RH-3): each run first sends what changed, then cmake runs there, in the host's own
-// environment, and its problems and targets come back with this computer's file names.
+// environment, and its problems and targets come back with this computer's file names. A folder opened on the host (RH-6d) is built where it is:
+// nothing is pushed, and the saves that wait go first.
 #pragma once
 
 #include "remote/process.h"
@@ -12,6 +13,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -69,6 +71,8 @@ public:
         std::shared_ptr<git::Client> git;      // the folder's repository; may be null
         std::string work;                      // the project's work folder there (remote/work.h)
         std::filesystem::path builtinHeaders;  // clang's own, for the editors (remote/headers.h)
+        std::string inPlace;                   // the folder there that `folder` is the copy of; empty: it is pushed to `work`
+        std::function<bool(const std::atomic<bool>& cancel, std::string& error)> settled;   // inPlace: waits until the host has every save
     };
 
     explicit RemoteCMakeBackend(Options options);
@@ -109,6 +113,11 @@ private:
     // In the project's folder really: .codetools, or a folder in it, may be a link that leads elsewhere.
     bool isInside(const std::filesystem::path& folder) const;
     void fetchReply(const std::string& choice);
+    // Where codetools builds: inside the work folder, or inside the opened folder but never in its .git or .codetools.
+    bool mayBuildIn(const std::string& folder) const;
+    // No link leads out of the opened folder.
+    bool staysInPlace(const std::string& folder, std::string& error) const;
+    bool push(const std::function<void(const std::string&)>& say, std::string& error);
     void readCache(const std::string& choice);
     // On a thread of its own, after a run and for another choice: the headers and compile commands for the editors.
     void prepareEditing(const std::string& choice);
@@ -116,7 +125,7 @@ private:
     static void fetchFiles(const std::shared_ptr<Agent>& agent, const std::string& cwd, const std::filesystem::path& outside, const std::vector<std::string>& files);
 
     const Options options_;
-    const std::string workFolder_;   // there
+    const std::string root_;         // there: builds stay in it
     const std::string source_;       // the project there
     const PathMap map_;
     const std::filesystem::path cache_;

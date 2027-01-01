@@ -688,7 +688,7 @@ Linux with the same steps. Design, security, risks and decisions: `remote-host-p
 | RH-3 Build | Build on the host with the same presets; problems and Cancel work as here | Built 2026-12-30 for CMake, unit and GUI tests pass |
 | RH-4 Run and debug | F5 and Ctrl+F5 on the host, through DAP | Built 2026-12-30: F5 and Ctrl+F5 start what was built on the host, and Linux programs built here; unit and GUI tests pass. Programs there are typed to in the Terminal panel. Core dumps there open at the crash (Debug > Open Core Dump on Host) |
 | RH-5 Linux-aware editing | The host's headers and compile commands, so Linux code has no false errors | Built 2026-12-31 for Linux hosts, unit and GUI tests pass |
-| RH-6 Remote folders | Open a folder that lives on the host, with a synced copy here | Designed and approved 2026-12-31 (`remote-host-plan.md`); the agent's part (RH-6a), opening, saving and merging (RH-6b) and changes made on the host (RH-6c) are built, RH-6d and RH-6e aren't |
+| RH-6 Remote folders | Open a folder that lives on the host, with a synced copy here | Designed and approved 2026-12-31 (`remote-host-plan.md`); the agent's part (RH-6a), opening, saving and merging (RH-6b), changes made on the host (RH-6c) and building and debugging there (RH-6d) are built, RH-6e isn't |
 
 RH-0 to RH-3, in order, give the first useful result.
 

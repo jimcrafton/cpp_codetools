@@ -41,10 +41,10 @@ namespace codetools
         build::Environment env;   // on top of the host's own
     };
 
-    // `work`: the project's work folder there; its "src" is `folder`. The settings and the host's answer are not trusted: a program outside `work`,
-    // or a working folder outside the project, is refused.
+    // `root`: where it is built there. `source`: `folder` there. The settings and the host's answer are not trusted: a program outside `root`, or a
+    // working folder outside the project, is refused.
     std::optional<HostPlan> makeHostPlan(const build::TargetInfo& target, const LaunchSettings& settings, const std::filesystem::path& folder,
-                                         const std::string& work, std::string& error);
+                                         const std::string& root, const std::string& source, std::string& error);
 
     // What Start Debugging... opens with for a target: the product selected in the Products tab, else the Build panel's target.
     struct LaunchPrefill

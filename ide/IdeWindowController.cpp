@@ -438,7 +438,7 @@ namespace codetools
         repository_->bind(context_, *git_, *gitDiffs_, *history_, *branches_, *changes_, *quickPick_, *sshKeys_);
         sshKeys_->bind(context_, *git_);
         hosts_->bind(context_, *quickPick_, *terminal_, *workspace_, { options_.sshConfig, options_.hostHome });
-        hostWork_->bind(context_, *hosts_, *git_, *workspace_, *build_, *terminal_, *quickPick_);
+        hostWork_->bind(context_, *hosts_, *git_, *workspace_, *build_, *terminal_, *quickPick_, *hostFolder_);
         hostFolder_->bind(context_, *hosts_, *workspace_, *explorer_, *quickPick_, sessionPath_.parent_path() / "hosts");
         hostConflicts_->bind(context_, *hostFolder_);
         connect(hostFolder_->onStatusChanged, [this](HostFolderController&) {
@@ -506,7 +506,7 @@ namespace codetools
         connect(explorer_->onFolderChanged, [this](ExplorerController&, const std::string& folder) {
             setFolderText(folder);
             context_.commands->invalidate();
-            build_->setFolder(folder);
+            build_->setFolder(folder, hostFolder_->hostName());   // it knows the folder already: bound before this
             explorer_->setBuildDir(build_->localBuildDir().u8string());   // also when the same folder is opened again
             return newui::SyncReturn::Handled;
         });

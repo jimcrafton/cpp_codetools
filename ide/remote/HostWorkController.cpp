@@ -1,5 +1,6 @@
 #include "HostWorkController.h"
 
+#include "HostFolderController.h"
 #include "HostTerminalSource.h"
 #include "HostsController.h"
 
@@ -72,8 +73,9 @@ namespace codetools
     HostWorkController::~HostWorkController() = default;
 
     void HostWorkController::bind(IdeContext& context, HostsController& hosts, GitController& git, WorkspaceController& workspace, BuildController& build,
-                                  TerminalController& terminals, QuickPickController& quickPick)
+                                  TerminalController& terminals, QuickPickController& quickPick, HostFolderController& hostFolder)
     {
+        hostFolder_ = &hostFolder;
         quickPick_ = &quickPick;
         context_ = &context;
         hosts_ = &hosts;
@@ -84,14 +86,14 @@ namespace codetools
             context_->commands->invalidate();
             return newui::SyncReturn::Handled;
         });
-        context.commands->add(hostCommand({ "remote.push", [this]() { push(); }, [this]() { return connected() && workspace_->hasFolder() && !busy(); } }));
+        context.commands->add(hostCommand({ "remote.push", [this]() { push(); }, [this]() { return connected() && workspace_->hasFolder() && !hostFolder_->isOpen() && !busy(); } }));
         connect(hosts.onConnectionChanged, [this, &build](HostsController&) {
             build.offerHost(connected() ? hosts_->host().name : std::string());
             context_->commands->invalidate();
             return newui::SyncReturn::Handled;
         });
         connect(build.onMakeHostBackend, [this](BuildController& sender, std::shared_ptr<build::Backend>& backend) {
-            if (!connected() || !workspace_->hasFolder())
+            if (!connected() || !workspace_->hasFolder() || (hostFolder_->isOpen() && !hostFolder_->connected()))   // another host has nothing to do with it
             {
                 return newui::SyncReturn::Ignored;
             }
@@ -102,8 +104,20 @@ namespace codetools
             options.agent = hosts_->agent();
             options.git = git_->client();
             options.work = workspace_->hostWork();
+            if (hostFolder_->isOpen())
+            {
+                options.inPlace = hostFolder_->hostPath();
+                options.settled = [gate = hostFolder_->gate()](const std::atomic<bool>& cancel, std::string& error) { return gate->wait(cancel, error); };
+            }
             options.builtinHeaders = std::filesystem::u8path(newui::Bundle::instance().executableDir()) / "clang" / "include";
             backend = std::make_shared<remote::RemoteCMakeBackend>(std::move(options));
+            return newui::SyncReturn::Handled;
+        });
+        connect(build.onStarting, [this](BuildController& sender) {
+            if (sender.onHost() && hostFolder_->isOpen())
+            {
+                hostFolder_->sendAll();
+            }
             return newui::SyncReturn::Handled;
         });
     }
@@ -194,7 +208,7 @@ namespace codetools
         const std::string host = hosts_->host().name;
         const std::string area = remote::kRunArea + remote::nameFrom(program.target.empty() ? program.exe.stem().u8string() : program.target);
         const std::string work = workspace_->hostWork();
-        const std::string source = workFolder() + "/" + remote::kSourceArea;
+        const std::string source = sourceFolder();
         const std::string there = workFolder() + "/" + area;
         const std::string name = program.there.empty() ? program.exe.filename().u8string() : program.there.substr(program.there.rfind('/') + 1);
         using Settings = CodeToolsVsix::Settings;
@@ -296,6 +310,16 @@ namespace codetools
         return hosts_->info().home + "/.codetools/work/" + workspace_->hostWork();
     }
 
+    std::string HostWorkController::buildRoot() const
+    {
+        return hostFolder_->connected() ? hostFolder_->hostPath() : workFolder();
+    }
+
+    std::string HostWorkController::sourceFolder() const
+    {
+        return hostFolder_->connected() ? hostFolder_->hostPath() : workFolder() + "/" + remote::kSourceArea;
+    }
+
     void HostWorkController::notStarted(const Program& program, const std::string& why)
     {
         if (program.debug || program.inTerminal)
@@ -383,7 +407,7 @@ namespace codetools
             windowsFolder = !error && std::filesystem::is_directory(folder, error) ? folder.u8string() : std::string();
         }
         context_->status("Looking for core dumps on " + host + "...");
-        start([this, agent = hosts_->agent(), home = hosts_->info().home, host, windowsFolder, folder = workspace_->hasFolder() ? workFolder() : std::string()]() -> std::function<void()> {
+        start([this, agent = hosts_->agent(), home = hosts_->info().home, host, windowsFolder, folder = workspace_->hasFolder() ? buildRoot() : std::string()]() -> std::function<void()> {
             std::string error;
             std::vector<remote::HostCore> cores = remote::coresOn(agent, home, folder, windowsFolder, cancel_, error);
             return [this, agent, host, error, cores = std::move(cores)]() mutable {
@@ -479,7 +503,7 @@ namespace codetools
                 start.options.core = path;
                 // A program built there has the host's names for the project's files; one built here has them as they are.
                 start.debugger = remote::debugSession(agent, *debugger, home, workspace_->hasFolder()
-                    ? std::optional<remote::PathMap>(std::in_place, workspace_->folder(), workFolder() + "/" + remote::kSourceArea) : std::nullopt);
+                    ? std::optional<remote::PathMap>(std::in_place, workspace_->folder(), sourceFolder()) : std::nullopt);
                 say("Opening " + name + " on " + host + " with " + debugger->program);
                 onDebugReady.syncCallFirst(*this, start);
             };

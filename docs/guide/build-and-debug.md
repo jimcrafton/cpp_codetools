@@ -120,7 +120,11 @@ codetools asks whether it may save into that folder. It then works on a copy on 
 - Deleting more than 20 files at once, or all there are, is asked about before they are deleted there.
 - **What stays on the host:** what git ignores, `.git`, links, submodules, files over 10 MB, and names Windows can't have. Output lists them. New files here
   that git ignores there, and build folders, aren't sent. Above 50,000 files or 1 GB it asks first.
-- git, and building in that folder itself, aren't there yet: Build and F5 on the host still work on their own pushed copy.
+- **Build, F5 and Ctrl+F5** work in that folder itself, for a CMake project. Nothing is pushed: what you changed goes there first, and a file that was changed
+  on both sides has to be merged before the build starts. There is no Build Host to pick, as this computer doesn't build it; without a connection,
+  Build says so. The build folder must be inside the project, and not behind a link that leads out of it. codetools puts a `.gitignore` into a build folder it makes, so that git and
+  the copy leave it out.
+- git isn't there yet: use it in a terminal on the host.
 - The copies are in `%LOCALAPPDATA%\codetools\hosts`; **Options > Remote Hosts > Copies of host folders** names another place.
 
 **Building on the host.** The Build Host toolbar shows while you are connected and the folder is a CMake project. Pick the host in it, and Configure,

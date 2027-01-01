@@ -161,6 +161,11 @@ namespace codetools
             return;   // already building for a start
         }
         backToUsage_ = watchingUsage();   // before the build shows its panel
+        if (const std::string why = build_->waitsForHost(); !why.empty())
+        {
+            say(why);
+            return;
+        }
         if ((mode == Mode::Host || build_->onHost()) && !hostReady())
         {
             return;
@@ -547,7 +552,7 @@ namespace codetools
     void RunController::runBuiltThere(Mode mode, const build::TargetInfo& target)
     {
         std::string error;
-        const std::optional<HostPlan> plan = hostReady() ? makeHostPlan(target, workspace_->launchSettings(target.name), build_->session().folder(), hostWork_->workFolder(), error) : std::nullopt;
+        const std::optional<HostPlan> plan = hostReady() ? makeHostPlan(target, workspace_->launchSettings(target.name), build_->session().folder(), hostWork_->buildRoot(), hostWork_->sourceFolder(), error) : std::nullopt;
         if (!plan)
         {
             if (!error.empty())

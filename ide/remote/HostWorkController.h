@@ -27,6 +27,7 @@ namespace codetools
 {
     class BuildController;
     class GitController;
+    class HostFolderController;
     class HostsController;
     class TerminalController;
     class WorkspaceController;
@@ -58,11 +59,14 @@ namespace codetools
         ~HostWorkController() override;
 
         void bind(IdeContext& context, HostsController& hosts, GitController& git, WorkspaceController& workspace, BuildController& build,
-                  TerminalController& terminals, QuickPickController& quickPick);
+                  TerminalController& terminals, QuickPickController& quickPick, HostFolderController& hostFolder);
         bool connected() const;
         bool busy() const { return working_ || process_.running() || (terminal_ && terminal_->running()); }
         // The open project's work folder on the connected host.
         std::string workFolder() const;
+        // Where it is built there, and its files in that: the work folder and the pushed project, or for a folder opened on the host just that one.
+        std::string buildRoot() const;
+        std::string sourceFolder() const;
         // Sends the program with its files, and runs it in the Terminal panel's Program tab, where it is typed to, or (as the user set it) with its
         // output in Output's Program tab. False, and why.
         bool run(Program program, std::string& error);
@@ -109,6 +113,7 @@ namespace codetools
         IdeContext* context_ = nullptr;
         HostsController* hosts_ = nullptr;
         GitController* git_ = nullptr;
+        HostFolderController* hostFolder_ = nullptr;
         WorkspaceController* workspace_ = nullptr;
         remote::SumCache sums_;
         std::atomic<bool> cancel_{false};

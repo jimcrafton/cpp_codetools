@@ -211,24 +211,24 @@ TEST(RunTarget, AProgramOnTheHostStaysInItsWorkFolder) {
     settings.args = "--name \"two words\" C:\\x";
     settings.env = {"DISPLAY=:0", "EMPTY="};
     std::string error;
-    auto plan = makeHostPlan(app, settings, "D:/code/app", work, error);
+    auto plan = makeHostPlan(app, settings, "D:/code/app", work, work + "/src", error);
     ASSERT_TRUE(plan) << error;
     EXPECT_EQ(plan->exe, app.artifact);
     EXPECT_EQ(plan->cwd, work + "/src/out/linux");
     EXPECT_EQ(plan->args, (std::vector<std::string>{"--name", "two words", "C:\\x"}));
     EXPECT_EQ(plan->env, (build::Environment{{"DISPLAY", ":0"}}));
     settings.cwd = "data/in";
-    EXPECT_EQ(makeHostPlan(app, settings, "D:/code/app", work, error)->cwd, work + "/src/data/in");
+    EXPECT_EQ(makeHostPlan(app, settings, "D:/code/app", work, work + "/src", error)->cwd, work + "/src/data/in");
     settings.cwd = "D:/code/app/data";
-    EXPECT_EQ(makeHostPlan(app, settings, "D:/code/app", work, error)->cwd, work + "/src/data");
+    EXPECT_EQ(makeHostPlan(app, settings, "D:/code/app", work, work + "/src", error)->cwd, work + "/src/data");
     for (const char* outside : {"..", "D:/other", "//server/share"}) {
         settings.cwd = outside;
-        EXPECT_FALSE(makeHostPlan(app, settings, "D:/code/app", work, error)) << outside;
+        EXPECT_FALSE(makeHostPlan(app, settings, "D:/code/app", work, work + "/src", error)) << outside;
         EXPECT_NE(error.find("not in the project"), std::string::npos) << error;
     }
     settings.cwd.clear();
     for (const std::string& elsewhere : {std::string("/usr/bin/rm"), work + "/../../../bin/sh", work + "2/app", std::string("app")}) {
         app.artifact = elsewhere;
-        EXPECT_FALSE(makeHostPlan(app, settings, "D:/code/app", work, error)) << elsewhere;
+        EXPECT_FALSE(makeHostPlan(app, settings, "D:/code/app", work, work + "/src", error)) << elsewhere;
     }
 }
