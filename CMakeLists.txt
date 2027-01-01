@@ -1163,7 +1163,7 @@ if(TARGET codetools_agent)
     if(multi_config)   # the exe is in a folder of its own: the hosts' programs go beside it
         add_custom_command(TARGET codetools POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:codetools>/agents
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CODETOOLS_AGENT_PROGRAM} $<TARGET_FILE_DIR:codetools>/agents)
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CODETOOLS_AGENT_PROGRAMS} $<TARGET_FILE_DIR:codetools>/agents)
     endif()
 endif()
 if(CPPTOOLS_GUI_AUTOMATION)

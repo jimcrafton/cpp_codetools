@@ -43,8 +43,8 @@ instead of at once. That is so on network drives, on Windows' own drives in WSL 
 **My program crashed on the host.** Start it with F5 to stop at the crash, or open what it left: **Debug > Open Core Dump on Host...**. When there is none,
 turn on **Options > Remote Hosts > Keep core dumps** and run it again.
 
-**"This codetools has no helper program for ...".** codetools comes with one for Linux hosts with the same kind of processor as the PC it was built on. For a
-Mac or another processor, get the source there, with newui in `3rdparty/newui`, and run `mkdir agents`, then `sh src/agent/build.sh agents` (it needs CMake and a C++ compiler). Copy the
+**"This codetools has no helper program for ...".** codetools comes with one for Linux hosts with the same kind of processor as the PC it was built on,
+and one for Macs with Apple silicon if it was built with zig. For another processor, get the source there, with newui in `3rdparty/newui`, and run `mkdir agents`, then `sh src/agent/build.sh agents` (it needs CMake and a C++ compiler). Copy the
 `codetools_agent-...` file it makes into the `agents` folder beside `codetools.exe`.
 
 ## Git

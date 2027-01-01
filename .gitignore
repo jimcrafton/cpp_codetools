@@ -27,3 +27,6 @@ extension/.vs/
 # Python bytecode (tools/claude_panel)
 __pycache__/
 *.pyc
+
+# zig, which builds the Mac helper (tools/zig/requirements.txt)
+/tools/zig/.venv/
