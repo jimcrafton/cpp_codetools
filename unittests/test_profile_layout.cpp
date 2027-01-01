@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -300,4 +301,29 @@ TEST(ProfileLayout, ACodeMapOfManyFilesAtEverySize) {
             check(tree, mapBoxes(tree, i, MapSize::Lines, 800.0, 600.0, 18.0, 2.0), MapSize::Lines);
         }
     }
+}
+
+TEST(ProfileLayout, TheArrowKeysOnTheCodeMap) {
+    // a is left of b, which is above c; the rest is no place to go to.
+    std::vector<MapBox> boxes(5);
+    const auto put = [&](std::size_t i, MapBox::Kind kind, double left, double top, double width, double height) {
+        boxes[i].kind = kind;
+        boxes[i].left = left;
+        boxes[i].top = top;
+        boxes[i].width = width;
+        boxes[i].height = height;
+    };
+    put(0, MapBox::Kind::Folder, 0, 0, 100, 100);
+    put(1, MapBox::Kind::File, 0, 0, 60, 100);
+    put(2, MapBox::Kind::File, 60, 0, 40, 70);
+    put(3, MapBox::Kind::Closed, 60, 70, 20, 30);
+    put(4, MapBox::Kind::Rest, 80, 70, 20, 30);
+    using codetools::boxBeside;
+    using codetools::MapSide;
+    EXPECT_EQ(boxBeside(boxes, 1, MapSide::Right), 2u) << "level with the middle";
+    EXPECT_EQ(boxBeside(boxes, 2, MapSide::Below), 3u);
+    EXPECT_EQ(boxBeside(boxes, 3, MapSide::Above), 2u);
+    EXPECT_EQ(boxBeside(boxes, 3, MapSide::Left), 1u);
+    EXPECT_EQ(boxBeside(boxes, 3, MapSide::Right), std::nullopt);
+    EXPECT_EQ(boxBeside(boxes, 1, MapSide::Left), std::nullopt);
 }

@@ -1070,6 +1070,7 @@ add_executable(codetools
     ide/remote/HostsController.cpp
     ide/remote/HostWorkController.cpp
     ide/profile/CallBands.cpp
+    ide/profile/CodeMapCanvas.cpp
     ide/profile/FlameCanvas.cpp
     ide/profile/ProfileBuildDialog.cpp
     ide/profile/ProfileCode.cpp

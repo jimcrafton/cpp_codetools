@@ -39,7 +39,7 @@ namespace codetools
     class ProfileEditor;
 
     // The open profiles on the code: tells each Profile tab which functions are of one template and what the loops of its picked function cost,
-    // says what a declaration cost when the pointer rests on its name, and goes to a line of a profile where that is now. The declarations are the
+    // and the files for its code map; says what a declaration cost when the pointer rests on its name, and goes to a line of a profile where that is now. The declarations are the
     // project index's; they are looked for again when it reads one of the files anew. Files, git and counting are on a thread.
     // Base: newui::Controller. Owner: the root view (createOwned).
     class ProfileCodeController : public newui::Controller
@@ -109,6 +109,10 @@ namespace codetools
             std::optional<LoopsOf> loops;   // asked last
             bool counting = false;
             Clock::time_point nextCount{};
+            std::shared_ptr<const cpptools::IndexSnapshot> mapIndex;   // the code map's files are from; null: no index
+            bool mapped = false;
+            bool mapping = false;
+            Clock::time_point nextMap{};
         };
 
         void poll();
@@ -116,6 +120,7 @@ namespace codetools
         void look(ProfileEditor& editor, Tracked& tracked, std::shared_ptr<const cpptools::IndexSnapshot> index);
         void price(ProfileEditor& editor, Tracked& tracked);
         void countLoops(ProfileEditor& editor, Tracked& tracked);
+        void findMapFiles(ProfileEditor& editor, Tracked& tracked);
         // The editor's, if its tab is still there with that profile.
         Tracked* trackedAt(ProfileEditor* editor, const std::shared_ptr<const profile::Profile>& profile);
         static constexpr int kMostBehind = 5;   // after so many, what can be told is taken
@@ -134,6 +139,7 @@ namespace codetools
         std::vector<std::pair<ProfileEditor*, std::wstring>> order_;
         std::map<ProfileEditor*, Tracked> tracked_;
         std::shared_ptr<std::atomic<bool>> stopped_ = std::make_shared<std::atomic<bool>>(false);
+        LineCounts lineCounts_;   // on the worker only
         WorkerThread worker_;
         WorkerThread opener_;   // a click doesn't wait for the others
     };

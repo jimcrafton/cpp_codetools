@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <exception>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <tuple>
 #include <utility>
@@ -268,6 +269,8 @@ namespace codetools
             pickedAll_ = false;
             wanted_ = nullptr;   // of the profile before
             open_.clear();
+            file_.reset();
+            mapFiles_ = nullptr;
             places_.assign(profile_->functions.size(), {});
             for (const Profile::Frame& frame : profile_->frames)
             {
@@ -373,6 +376,68 @@ namespace codetools
         onChanged(*this);
     }
 
+    void ProfileModel::setFile(const std::optional<MapFile>& file)
+    {
+        if (profile_ == nullptr || file == file_)
+        {
+            return;
+        }
+        file_ = file;
+        inFile_.assign(profile_->functions.size(), false);
+        if (file_ && file_->file != Profile::kNone)
+        {
+            const std::vector<std::uint32_t> first = firstVersions(*profile_);
+            for (const Profile::Frame& frame : profile_->frames)
+            {
+                if (frame.file != Profile::kNone && first[frame.file] == file_->file)
+                {
+                    inFile_[frame.function] = true;
+                }
+            }
+        }
+        fillRows();
+        onChanged(*this);
+    }
+
+    void ProfileModel::setMapFiles(const std::shared_ptr<const Profile>& of, std::vector<MapFile> files)
+    {
+        if (of != nullptr && of == profile_ && (mapFiles_ == nullptr || *mapFiles_ != files))
+        {
+            mapFiles_ = std::make_shared<const std::vector<MapFile>>(std::move(files));
+            onChanged(*this);
+        }
+    }
+
+    std::uint32_t ProfileModel::hottestLineOf(std::uint32_t file) const
+    {
+        if (!numbers_ || file >= profile_->files.size())
+        {
+            return 0;
+        }
+        const std::vector<std::uint32_t> first = firstVersions(*profile_);
+        std::map<std::uint32_t, std::uint32_t> groups;   // by line
+        std::vector<std::uint32_t> groupOf;
+        groupOf.reserve(profile_->frames.size());
+        for (const Profile::Frame& frame : profile_->frames)
+        {
+            const bool here = frame.file != Profile::kNone && frame.line != 0 && first[frame.file] == file;
+            groupOf.push_back(here ? groups.try_emplace(frame.line, static_cast<std::uint32_t>(groups.size())).first->second : Profile::kNone);
+        }
+        const auto samples = profile::samplesOf(*profile_, *numbers_->tree, selection_, groupOf, groups.size());
+        std::uint32_t hottest = 0;
+        profile::GroupSamples most;
+        for (const auto& [line, group] : groups)
+        {
+            const profile::GroupSamples& one = (*samples)[group];
+            if (std::tie(most.own, most.total) < std::tie(one.own, one.total))
+            {
+                most = one;
+                hottest = line;
+            }
+        }
+        return hottest;
+    }
+
     void ProfileModel::fillRows()
     {
         ++rowsId_;
@@ -396,8 +461,9 @@ namespace codetools
             const std::string name = newui::toLowerCase(nameOf(row.function));
             const std::string place = newui::toLowerCase(placeText(row.function));
             const std::uint32_t group = templates == 0 || row.function == Profile::kNone ? Profile::kNone : instances_->ofFunction[row.function];
-            const bool matches = search_.empty() || name.find(search_) != std::string::npos || place.find(search_) != std::string::npos ||
-                newui::toLowerCase(moduleOf(row.function)).find(search_) != std::string::npos;
+            const bool inFile = !file_ || (row.function != Profile::kNone && inFile_[row.function]);
+            const bool matches = inFile && (search_.empty() || name.find(search_) != std::string::npos || place.find(search_) != std::string::npos ||
+                newui::toLowerCase(moduleOf(row.function)).find(search_) != std::string::npos);
             found_[row.function == Profile::kNone ? found_.size() - 1 : row.function] = matches;
             Keyed one{ {}, sort_ == Sort::Name ? name : sort_ == Sort::Place ? place : std::string(), matches };
             static_cast<FunctionRow&>(one.row) = row;

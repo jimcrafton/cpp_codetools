@@ -1,6 +1,7 @@
 #include "ProfileView.h"
 
 #include "CallBands.h"
+#include "CodeMapCanvas.h"
 #include "FlameCanvas.h"
 #include "ProfileTimeline.h"
 
@@ -379,7 +380,8 @@ namespace codetools
         need<newui::ScrollView>("profileFlameScroll")->addChild(flame);
         auto* legend = new ProfileLegend(*model_);
         legend->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
-        need<newui::SubView>("profileLegendPlace")->addChild(legend);
+        auto* legendPlace = need<newui::SubView>("profileLegendPlace");
+        legendPlace->addChild(legend);
         auto* bands = new CallBands(*model_);
         bands->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
         need<newui::SubView>("profileBandsPlace")->addChild(bands);
@@ -416,25 +418,62 @@ namespace codetools
             openSource(function);
             return newui::SyncReturn::Handled;
         });
-        hookChoice("profileCallsAs", { { { need<newui::SubView>("profileTreeScroll"), nullptr }, { need<newui::SubView>("profileFlameScroll"), legend } } });
-        hookChoice("profileCallersAs", { { { need<newui::SubView>("profileBandsPlace"), nullptr }, { need<newui::SubView>("profileLists"), nullptr } } });
+        auto* map = new CodeMapCanvas(*model_);
+        map->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+        need<newui::SubView>("profileMapPlace")->addChild(map);
+        auto* mapLegend = new CodeMapLegend(*model_);
+        mapLegend->setLayoutParams(std::make_unique<newui::FlexLayoutParams>(1.0f));
+        legendPlace->addChild(mapLegend);
+        connect(map->onEscape, [this](CodeMapCanvas&) {
+            model_->selectAllTime();
+            return newui::SyncReturn::Handled;
+        });
+        connect(map->onOpenFile, [this](CodeMapCanvas&, const MapFile& file) {
+            openFile(file);
+            return newui::SyncReturn::Handled;
+        });
+        auto* size = need<newui::SegmentedControl>("profileMapSize");
+        connect(size->onSelectionChanged, [map](newui::SegmentedControl& control) {
+            map->setSize(control.selectedIndex() == 1 ? MapSize::Samples : MapSize::Lines);
+            return newui::SyncReturn::Handled;
+        });
+        connect(need<newui::Button>("profileAllFiles")->onClick, [this](newui::Control&) {
+            model_->setFile(std::nullopt);
+            return newui::SyncReturn::Handled;
+        });
+        connect(need<newui::SegmentedControl>("profileCallsAs")->onSelectionChanged, [this](newui::SegmentedControl& control) {
+            model_->setMapShown(control.selectedIndex() == 2);
+            return newui::SyncReturn::Ignored;
+        });
+        hookChoice("profileCallsAs", { { need<newui::SubView>("profileTreeScroll"), {} },
+                                       { need<newui::SubView>("profileFlameScroll"), { legend } },
+                                       { need<newui::SubView>("profileMapPlace"), { mapLegend, size } } });
+        hookChoice("profileCallersAs", { { need<newui::SubView>("profileBandsPlace"), {} }, { need<newui::SubView>("profileLists"), {} } });
     }
 
-    void ProfileView::hookChoice(const char* control, std::array<Choice, 2> choices)
+    void ProfileView::hookChoice(const char* control, std::vector<Choice> choices)
     {
         auto* chosen = need<newui::SegmentedControl>(control);
-        const auto show = [chosen, choices]() {
+        const auto show = [chosen, choices = std::move(choices)]() {
+            std::set<newui::SubView*> around;
+            const auto set = [&around](newui::SubView* view, bool visible) {
+                view->setVisible(visible);
+                if (auto* parent = dynamic_cast<newui::SubView*>(view->parent()))
+                {
+                    around.insert(parent);
+                }
+            };
             for (std::size_t i = 0; i < choices.size(); ++i)
             {
-                choices[i].view->setVisible(chosen->selectedIndex() == i);
-                if (choices[i].legend != nullptr)
+                set(choices[i].view, chosen->selectedIndex() == i);
+                for (newui::SubView* with : choices[i].with)
                 {
-                    choices[i].legend->setVisible(chosen->selectedIndex() == i);
+                    set(with, chosen->selectedIndex() == i);
                 }
             }
-            if (auto* around = dynamic_cast<newui::SubView*>(choices[0].view->parent()))
+            for (newui::SubView* parent : around)
             {
-                around->updateLayout();
+                parent->updateLayout();
             }
         };
         connect(chosen->onSelectionChanged, [show](newui::SegmentedControl&) {
@@ -552,6 +591,38 @@ namespace codetools
         }
     }
 
+    void ProfileView::openFile(const MapFile& file)
+    {
+        tip_->hide();
+        const std::uint32_t line = model_->hottestLineOf(file.file);
+        // The new tab hides this one: not inside its event.
+        newui::RunLoop::current().post(this, [this, file, line]() {
+            if (line != 0)
+            {
+                onOpenSource(*this, model_->shown()->files[file.file], line);
+            }
+            else
+            {
+                onOpenLine(*this, { file.path, {} }, 1);
+            }
+        });
+    }
+
+    void ProfileView::showFile()
+    {
+        auto* box = need<newui::SubView>("profileFileBox");
+        if (model_->file())
+        {
+            const std::string name = std::filesystem::u8path(model_->file()->path).filename().u8string();
+            need<newui::Label>("profileOnlyFile")->setText((model_->rows().empty() ? "No functions found in " : "Only functions of ") + name);
+        }
+        if (box->isVisible() != model_->file().has_value())
+        {
+            box->setVisible(model_->file().has_value());
+            need<newui::SubView>("profileHot")->updateLayout();
+        }
+    }
+
     void ProfileView::refresh()
     {
         filling_ = true;
@@ -563,6 +634,7 @@ namespace codetools
             if (other || shownRows_ != model_->rowsId())
             {
                 showFunctions();
+                showFile();
             }
             if (other)
             {

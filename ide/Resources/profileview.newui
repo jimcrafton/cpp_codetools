@@ -1,5 +1,6 @@
-// A tab with a CPU profile (ide/profile/ProfileView): its threads over time, the functions its time went to, its call tree or flame graph,
-// and the picked function beside them. ProfileView puts the pictures in: profileTimeline, profileFlame, profileLegend and profileBands.
+// A tab with a CPU profile (ide/profile/ProfileView): its threads over time, the functions its time went to, its call tree, flame graph
+// or code map, and the picked function beside them. ProfileView puts the pictures in: profileTimeline, profileFlame, profileLegend,
+// profileMap, profileMapLegend and profileBands.
 // The headings are as wide as the columns ProfileListController draws.
 {
   meta: { author: "", date: "2026-12-30", copyright: "", version: "0.1.0" },
@@ -129,6 +130,32 @@
               childViews: [
                 {
                   type: "SubView",
+                  visible: false,
+                  name: "profileFileBox",
+                  layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center", spacing: 6, padding: 1 },
+                  desiredSize: { type: "Size", width: 0, height: 28 },
+                  desiredSizeOverride: true,
+                  childViews: [
+                    {
+                      type: "Label",
+                      name: "profileOnlyFile",
+                      text: "",
+                      style: { type: "LabelStyle", text: "", textRole: "WindowText", textAlignment: "Left" },
+                      layoutParams: { type: "FlexLayoutParams", weight: 1 },
+                      desiredSize: { type: "Size", width: 0, height: 22 },
+                      desiredSizeOverride: true
+                    },
+                    {
+                      type: "Button",
+                      name: "profileAllFiles",
+                      text: "Clear",
+                      desiredSize: { type: "Size", width: 64, height: 24 },
+                      desiredSizeOverride: true
+                    }
+                  ]
+                },
+                {
+                  type: "SubView",
                   visible: true,
                   name: "profileHeadings",
                   layout: { type: "FlexLayout", orientation: "Horizontal", crossAxisAlignment: "Center" },
@@ -187,9 +214,18 @@
                       type: "SegmentedControl",
                       visible: true,
                       name: "profileCallsAs",
-                      desiredSize: { type: "Size", width: 162, height: 24 },
+                      desiredSize: { type: "Size", width: 243, height: 24 },
                       desiredSizeOverride: true,
-                      segments: ["Call Tree", "Flame Graph"],
+                      segments: ["Call Tree", "Flame Graph", "Code Map"],
+                      selectedIndex: 0
+                    },
+                    {
+                      type: "SegmentedControl",
+                      visible: false,
+                      name: "profileMapSize",
+                      desiredSize: { type: "Size", width: 110, height: 24 },
+                      desiredSizeOverride: true,
+                      segments: ["Lines", "Time"],
                       selectedIndex: 0
                     },
                     {
@@ -216,6 +252,13 @@
                   type: "ScrollView",
                   visible: true,
                   name: "profileFlameScroll",
+                  layoutParams: { type: "FlexLayoutParams", weight: 1 }
+                },
+                {
+                  type: "SubView",
+                  visible: false,
+                  name: "profileMapPlace",
+                  layout: { type: "FlexLayout", orientation: "Vertical", crossAxisAlignment: "Stretch" },
                   layoutParams: { type: "FlexLayoutParams", weight: 1 }
                 }
               ]

@@ -495,4 +495,40 @@ namespace codetools
         }
         return std::move(layout.boxes);
     }
+
+    std::optional<std::size_t> boxBeside(const std::vector<MapBox>& boxes, std::size_t from, MapSide side)
+    {
+        constexpr double kSame = 0.01;   // pixels
+        constexpr double kAside = 3.0;   // how much worse than away
+        const MapBox& at = boxes[from];
+        const bool level = side == MapSide::Left || side == MapSide::Right;
+        std::optional<std::size_t> best;
+        double least = 0.0;
+        for (std::size_t i = 0; i < boxes.size(); ++i)
+        {
+            const MapBox& box = boxes[i];
+            if (i == from || (box.kind != MapBox::Kind::File && box.kind != MapBox::Kind::Closed))
+            {
+                continue;
+            }
+            const double away = side == MapSide::Left ? at.left - box.left - box.width : side == MapSide::Right ? box.left - at.left - at.width
+                              : side == MapSide::Above ? at.top - box.top - box.height : box.top - at.top - at.height;
+            if (away < -kSame)
+            {
+                continue;
+            }
+            // From the middle of `from` to the nearest part of the box, across.
+            const double middle = level ? at.top + at.height * 0.5 : at.left + at.width * 0.5;
+            const double first = level ? box.top : box.left;
+            const double last = first + (level ? box.height : box.width);
+            const double aside = middle < first ? first - middle : middle > last ? middle - last : 0.0;
+            const double distance = away + kAside * aside;
+            if (!best || distance < least)
+            {
+                best = i;
+                least = distance;
+            }
+        }
+        return best;
+    }
 }

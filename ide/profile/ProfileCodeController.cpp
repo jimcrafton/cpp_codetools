@@ -241,6 +241,10 @@ namespace codetools
                 tracked.index = std::move(index);   // what it holds on to is what the index has
             }
         }
+        if (model.mapShown() && !tracked.mapping && Clock::now() >= tracked.nextMap)
+        {
+            findMapFiles(editor, tracked);
+        }
         if (model.counting() || model.numbers() == nullptr || tracked.declarations == nullptr)
         {
             return;
@@ -314,6 +318,35 @@ namespace codetools
                 now->index = index;
                 now->declarations = declarations;
                 at->view()->model().setDeclarations(profile, *declarations);
+            });
+        });
+    }
+
+    void ProfileCodeController::findMapFiles(ProfileEditor& editor, Tracked& tracked)
+    {
+        tracked.nextMap = Clock::now() + kLookAgain;
+        const std::shared_ptr<const cpptools::IndexSnapshot> index = explorer_->index() != nullptr ? explorer_->index()->snapshot() : nullptr;
+        const bool same = index == nullptr || tracked.mapIndex == nullptr ? index == tracked.mapIndex : index->sameAs(*tracked.mapIndex);
+        if (tracked.mapped && same)
+        {
+            return;
+        }
+        tracked.mapping = true;
+        worker_.add([this, loop = loop_, at = &editor, profile = tracked.profile, index, stopped = stopped_]() {
+            const auto started = Clock::now();
+            const std::vector<std::string> project = index != nullptr ? index->files() : std::vector<std::string>();   // what the explorer reads
+            auto files = std::make_shared<std::vector<MapFile>>(mapFiles(*profile, project, lineCounts_, stopped.get()));
+            const auto took = Clock::now() - started;
+            loop->post(this, [this, at, profile, index, files, took]() {
+                if (Tracked* now = trackedAt(at, profile))
+                {
+                    now->mapping = false;
+                    now->mapped = true;
+                    now->mapIndex = index;
+                    const auto rest = took * kRest;
+                    now->nextMap = Clock::now() + (rest > Clock::duration(kLookAgain) ? rest : Clock::duration(kLookAgain));
+                    at->view()->model().setMapFiles(profile, std::move(*files));
+                }
             });
         });
     }

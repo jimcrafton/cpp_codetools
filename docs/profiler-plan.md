@@ -208,7 +208,7 @@ Sample-based PGO compiles again using a recorded profile. MSVC announced it in M
 | 3 Callers and callees, drawn as bands | PF-2 |
 | 4 Why was it waiting | PF-6 |
 | 5 Before and after, several runs each | PF-5 |
-| 6 Code map: files sized by lines or time, darker for more time | PF-3; new, not in the first draft |
+| 6 Code map: files sized by lines or time, darker for more time | After PF-3, on its own; new, not in the first draft |
 | 7 Live CPU and memory | US-0 to US-2 |
 | 8 Heap snapshots compared | HS-0 to HS-2 |
 
@@ -449,6 +449,9 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 - **The files** (`mapFiles`) don't depend on the selection: the project's, then those only the profile names. A file that isn't on this computer is as long as the last line the profile names.
 - **The picture** (`mapTree`, `mapBoxes` in `ProfileLayout.h`) is a squarified treemap. Areas are in proportion within a folder; between folders only about, since titles take room. By lines, a box's place doesn't depend on the samples.
 - **Measured** in Debug on both recordings, about 1,280 files: 4 to 5 ms to count, 0.7 ms to lay out, 25 ms for the folders, 50 ms to look whether files changed (0.6 s to read them all the first time).
+- **The view** (part 2) is `CodeMapCanvas`, the third choice beside Call Tree and Flame Graph. `ProfileCodeController` finds the files on its thread while the map is shown, and again when the index changes. Five steps of the editors' heat color (none, under 1%, 1%, 3%, 10%) mean the same in every profile; the strongest still leaves text readable in the dark theme.
+- **A click on a file** filters the function list (`ProfileModel::setFile`) by any code of a function in that file, so one with code in two files is listed for both. The title of the whole picture goes up a folder, since the mouse had no other way out.
+- **Drawn** in Release in 4 to 5 ms with about 1,180 boxes, layout included. Asking the theme for each box's color had taken 22 ms more.
 
 ### When, and on which branch
 

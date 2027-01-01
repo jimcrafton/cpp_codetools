@@ -89,7 +89,10 @@ namespace codetools
         void setDeclarations(const std::shared_ptr<const profile::Profile>& of, const ProfileDeclarations& declarations);
         std::size_t rowsId() const { return rowsId_; }
         void setSearch(const std::string& text);
-        bool found(std::uint32_t function) const;   // by the search text; everything is without one
+        bool found(std::uint32_t function) const;   // by the search text and setFile(); everything is without them
+        // Only the functions with code in that file are found; nullopt: those of all files.
+        void setFile(const std::optional<MapFile>& file);
+        const std::optional<MapFile>& file() const { return file_; }
         // The same column again turns the order around.
         void sortBy(Sort column);
         Sort sort() const { return sort_; }
@@ -106,6 +109,13 @@ namespace codetools
         const std::vector<HotLoop>& loops() const { return loops_; }
         const std::vector<profile::Relation>& callers() const { return callers_; }
         const std::vector<profile::Relation>& callees() const { return callees_; }
+
+        // The files of the code map, found while it is shown; null until then. Ignored for another profile.
+        void setMapShown(bool shown) { mapShown_ = shown; }
+        bool mapShown() const { return mapShown_; }
+        void setMapFiles(const std::shared_ptr<const profile::Profile>& of, std::vector<MapFile> files);
+        const std::shared_ptr<const std::vector<MapFile>>& mapFiles() const { return mapFiles_; }
+        std::uint32_t hottestLineOf(std::uint32_t file) const;   // MapFile::file; 0: it has no samples
 
         const profile::FunctionRow* rowOf(std::uint32_t function) const;   // whatever is searched for; null without samples
         std::string nameOf(std::uint32_t function) const;
@@ -168,6 +178,10 @@ namespace codetools
         std::vector<std::size_t> colors_;    // of each module
         std::string search_;                 // lower case
         std::vector<bool> found_;            // as rowIds_
+        std::optional<MapFile> file_;
+        std::vector<bool> inFile_;           // by Profile::functions; while there is a file_
+        bool mapShown_ = false;
+        std::shared_ptr<const std::vector<MapFile>> mapFiles_;
         Sort sort_ = Sort::Own;
         bool descending_ = true;
         std::vector<ProfileFunctionRow> rows_;

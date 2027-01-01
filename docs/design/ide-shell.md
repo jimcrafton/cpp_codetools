@@ -62,13 +62,14 @@ child window with its own `RootView`:
 | `ProfileEditor` (`ide/profile/`) | `.ctprofile` |
 
 `ProfileView` is what a profile's tab holds. `ProfileModel` has the profile, the selected time and the picked function, and every part shows it: the
-lists and the tree, and three views that draw themselves, `ProfileTimeline`, `FlameCanvas` and `CallBands`. Where those put things is worked out in
+lists and the tree, and four views that draw themselves, `ProfileTimeline`, `FlameCanvas`, `CodeMapCanvas` and `CallBands`. Where those put things is worked out in
 `ProfileLayout`, which draws nothing, so tests check it. The timeline and the flame graph answer `onQueryContentSize`, so their `ScrollView` keeps them as
-large as its visible part and they draw only the rows in it.
+large as its visible part and they draw only the rows in it. The code map fills its pane; its files (`ProfileModel::mapFiles`) are found only while it
+is shown (`setMapShown`), and its boxes only when it is painted.
 
 `ProfileHeatController` puts the numbers of the profile that was in front last beside the code: marks in the margin (`TextFoldingController::setHeatMarks`)
 and in the overview strip (`CppEditor::setHeatTicks`). It polls the tabs like `GitEditorController`, and counts on a thread, with `costOf` over a snapshot
-of the text. Which profile that is comes from `ProfileCodeController`, which also gives `ProfileModel` the templates and the hot loops, answers
+of the text. Which profile that is comes from `ProfileCodeController`, which also gives `ProfileModel` the templates, the hot loops and the code map's files, answers
 `CppLanguageController::onDescribing` with what a declaration cost, and opens a profile's lines (`DocumentsController::onOpenProfiled`). The counting is in
 `ProfileCode`. Which marks a file gets and what their tooltip says is in `ProfileHeat`, which needs no window.
 

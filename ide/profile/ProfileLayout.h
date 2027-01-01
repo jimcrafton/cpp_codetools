@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -99,4 +100,8 @@ namespace codetools
     // The folder `zoom` and all that is in it, a folder before its contents. `title`: the height of a folder's name; `edge`: around the
     // contents. By lines, a box's place doesn't depend on the samples. Empty when nothing in `zoom` has a size.
     std::vector<MapBox> mapBoxes(const std::vector<MapNode>& tree, std::size_t zoom, MapSize by, double width, double height, double title, double edge);
+
+    enum class MapSide { Left, Right, Above, Below };
+    // The nearest file or closed folder on that side of `from`, for the arrow keys; best one that is level with it.
+    std::optional<std::size_t> boxBeside(const std::vector<MapBox>& boxes, std::size_t from, MapSide side);
 }

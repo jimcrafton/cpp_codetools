@@ -80,6 +80,14 @@ A few seconds later the profile opens as a tab. Programs yours starts are not in
 - **The call tree** under them is open along the path that took the most time. **Flame Graph** shows the same as a picture: each box is a function,
   under the one that called it, and as wide as its share of the time. The order from left to right is by time spent, not by when it ran. Click a box to
   zoom in, Backspace goes back. Colors tell modules apart.
+- **Code Map** shows where in the project the time went: each source file is a box in the box of its folder, and the darker it is, the more of the time
+  went to its own code.
+  - **Lines** makes files as large as they are long, so you also see the ones that took no time. **Time** makes them as large as their time.
+  - Click a file to list only its functions; **Clear** lists all again. Double-click it, or press Enter, to open its hottest line.
+  - Click a folder to zoom in on it, and the title at the top to go up again. Backspace goes back, and the arrow keys go from file to file.
+  - Sizes compare well within a folder; between folders only about, as their titles take room. Files too small to see are one box, such as `23 more`.
+  - Your project's files come from the folder's index, so they can take a moment after opening it. Files of libraries appear when the profile has them.
+  - Time without a known source file isn't on the map; the line above it says how much that is.
 - **The function you pick** is at the right, with who called it and where its time went: as **Bands**, or all of them as **Lists**. Click one to go to it.
 - **Rest the pointer** on a function, a box or a band for its full name and numbers.
 - **Double-click** a function, or press Enter, to open its hottest line, where it is now if you have edited the file since. The status bar says so when

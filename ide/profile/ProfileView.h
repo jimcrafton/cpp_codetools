@@ -97,7 +97,7 @@ namespace codetools
     };
 
     // A .ctprofile (profileview.newui): what was recorded, its threads over time, the functions the time went to, the call tree as rows or as
-    // a flame graph, and who called the picked function and what that called, as bands or as lists. Base: newui::SubView. Owner: its editor's root view.
+    // a flame graph, the source files as a map, and who called the picked function and what that called, as bands or as lists. Base: newui::SubView. Owner: its editor's root view.
     class ProfileView : public newui::SubView
     {
     public:
@@ -142,9 +142,10 @@ namespace codetools
         struct Choice
         {
             newui::SubView* view = nullptr;
-            newui::SubView* legend = nullptr;   // may be null
+            std::vector<newui::SubView*> with;   // shown with it, elsewhere
         };
-        void hookChoice(const char* control, std::array<Choice, 2> choices);
+        void hookChoice(const char* control, std::vector<Choice> choices);
+        void showFile();
         void refresh();
         void showState();
         void showTimeline();
@@ -152,6 +153,7 @@ namespace codetools
         void showTree();
         void showDetails();
         void openSource(std::uint32_t function);
+        void openFile(const MapFile& file);   // at its hottest line
         std::vector<ProfileRow> rowsOf(const std::vector<profile::Relation>& relations) const;
 
         ProfileModel* model_;                  // owned (createOwned)

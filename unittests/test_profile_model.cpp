@@ -244,6 +244,54 @@ TEST_F(ProfileFileTest, InstancesOfATemplateAreOneRowThatOpens) {
     EXPECT_EQ(model->rows().size(), 3u) << "the index lost them";
 }
 
+TEST_F(ProfileFileTest, OnlyTheFunctionsOfOneFile) {
+    ProfileModel* model = owner_.make<ProfileModel>(false);
+    const codetools::MapFile main{"c:/code/main.cpp", 100, 0, false};
+    model->setFile(main);
+    EXPECT_FALSE(model->file()) << "nothing is open";
+    model->load(file_);
+    EXPECT_EQ(model->numbers()->files.files[0].own, 8u);
+    EXPECT_EQ(model->numbers()->files.files[1].own, 2u);
+    EXPECT_EQ(model->hottestLineOf(0), 20u);
+    EXPECT_EQ(model->hottestLineOf(1), 30u);
+    EXPECT_EQ(model->hottestLineOf(Profile::kNone), 0u);
+
+    model->setFile(main);
+    EXPECT_EQ(names(*model), (Names{"work", "main"}));
+    EXPECT_TRUE(model->found(1));
+    EXPECT_FALSE(model->found(2));
+    model->setSearch("mai");
+    EXPECT_EQ(names(*model).size(), 2u) << "by their file";
+    model->setSearch("paint");
+    EXPECT_TRUE(model->rows().empty());
+    model->setSearch("");
+    model->setFile(codetools::MapFile{"c:/code/cold.cpp", 5, Profile::kNone, false});
+    EXPECT_TRUE(model->rows().empty());
+
+    // It stays with another selection, and goes with the button.
+    model->setFile(main);
+    profile::Selection selection;
+    selection.threads = {2};
+    model->setSelection(selection);
+    EXPECT_EQ(names(*model), (Names{"main"}));
+    EXPECT_EQ(model->hottestLineOf(0), 10u) << "only with what it calls";
+    model->setFile(std::nullopt);
+    EXPECT_EQ(names(*model), (Names{"Canvas::paint", "main"}));
+
+    // The map's files are of one profile; the same ones again are no change.
+    model->setMapFiles(std::make_shared<const Profile>(), {main});
+    EXPECT_EQ(model->mapFiles(), nullptr);
+    model->setMapFiles(model->shown(), {main});
+    const auto files = model->mapFiles();
+    ASSERT_NE(files, nullptr);
+    model->setMapFiles(model->shown(), {main});
+    EXPECT_EQ(model->mapFiles(), files);
+    model->setFile(main);
+    model->load(file_);
+    EXPECT_EQ(model->mapFiles(), nullptr) << "read again";
+    EXPECT_FALSE(model->file());
+}
+
 TEST_F(ProfileFileTest, ADamagedOrMissingFileEndsInAMessage) {
     ProfileModel* model = owner_.make<ProfileModel>(false);
     model->load(folder_ / "none.ctprofile");

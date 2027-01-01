@@ -120,6 +120,7 @@ namespace codetools
         std::size_t lines = 0;                          // of one that isn't here: the last one the profile names
         std::uint32_t file = profile::Profile::kNone;   // in FileCosts::files; kNone: the profile doesn't name it
         bool system = false;
+        bool operator==(const MapFile& other) const { return path == other.path && lines == other.lines && file == other.file && system == other.system; }
     };
     // `project`: the paths of the project's own files. After those the others that the profile names. Reads files. Incomplete when
     // `stopped` became true.

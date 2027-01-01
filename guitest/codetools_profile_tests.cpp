@@ -17,6 +17,7 @@
 
 #include <profile/profile.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -261,7 +262,7 @@ void storeTemplates(const ProfileProject& project) {
 }
 
 // A click as messages to the app's own window: the user's mouse stays where it is.
-void postClick(guitest::App& app, POINT at) {
+void postClick(guitest::App& app, POINT at, bool twice = false) {
     struct Search {
         DWORD pid;
         POINT at;
@@ -296,6 +297,10 @@ void postClick(guitest::App& app, POINT at) {
     const LPARAM where = MAKELPARAM(client.x, client.y);
     ::PostMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, where);
     ::PostMessageW(window, WM_LBUTTONUP, 0, where);
+    if (twice) {
+        ::PostMessageW(window, WM_LBUTTONDBLCLK, MK_LBUTTON, where);
+        ::PostMessageW(window, WM_LBUTTONUP, 0, where);
+    }
     app.waitIdle();
 }
 
@@ -848,6 +853,189 @@ TEST(CodetoolsProfileMcp, TemplatesAreOneRowAndLoopsAreListed) {
     in.close();
     project.write("templates.cpp", "// one\n" + text);
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shownRows(app, "loop").empty(); }));
+    ASSERT_TRUE(app.closeWindow());
+}
+
+// The code map's boxes of one kind, as "name detail", by where they are.
+std::string mapOf(guitest::App& app, const std::string& kind) {
+    std::string text;
+    for (const guitest::DrawnItem& box : app.items("profileMap")) {
+        text += box.kind == kind ? (text.empty() ? "" : ", ") + box.text + (box.selected ? "*" : "") + " " + box.detail : "";
+    }
+    return text;
+}
+
+guitest::DrawnItem mapBox(guitest::App& app, const std::string& name) {
+    for (const guitest::DrawnItem& box : app.items("profileMap")) {
+        if (box.text == name) {
+            return box;
+        }
+    }
+    throw std::runtime_error("the code map has no box " + name);
+}
+
+POINT titleOf(const guitest::DrawnItem& folder) {
+    return POINT{ static_cast<LONG>(folder.x) + 12, static_cast<LONG>(folder.y) + 8 };
+}
+
+// A profile of two files in the project, which has two more that it doesn't name.
+void storeMap(const ProfileProject& project) {
+    const auto lines = [](std::size_t count, const std::string& name) {
+        std::string text = "int " + name + "() {\n";
+        for (std::size_t i = 3; i < count; ++i) {
+            text += "    // line\n";
+        }
+        return text + "    return 1;\n}\n";
+    };
+    fs::create_directories(project.project() / "draw" / "text");
+    const std::string hot = lines(40, "hot");
+    const std::string warm = lines(100, "warm");
+    project.write("draw/text/hot.cpp", hot);
+    project.write("draw/warm.cpp", warm);
+    project.write("draw/cold.cpp", lines(200, "cold"));
+    using profile::Profile;
+    Profile stored;
+    stored.about.program = "tiny.exe";
+    stored.sampleNs = 1000000;
+    stored.modules = { "tiny.exe" };
+    stored.files = { { (project.project() / "draw" / "text" / "hot.cpp").string(), checksumOf(hot) }, { (project.project() / "draw" / "warm.cpp").string(), checksumOf(warm) } };
+    stored.functions = { { 0, "hot", {} }, { 0, "warm", {} }, { 0, "unknown", {} } };
+    stored.frames = { { 0, 0, 39, false }, { 1, 1, 99, false }, { 1, 1, 50, false }, { 2, Profile::kNone, 0, false } };
+    stored.nodes = { { Profile::kNone, 1 }, { 0, 0 }, { Profile::kNone, 2 }, { Profile::kNone, 3 } };
+    for (std::uint64_t i = 0; i < 200; ++i) {
+        stored.samples.push_back({ i * 1000000, 1, i < 120 ? 1u : i < 124 ? 0u : i < 190 ? 2u : 3u });
+    }
+    saveProfile(stored, project.project() / "map.ctprofile");
+}
+
+TEST(CodetoolsProfileMcp, TheCodeMapZoomsFiltersAndOpens) {
+    ProfileProject project;
+    storeMap(project);
+    std::vector<std::string> arguments = project.arguments();
+    const std::string pipe = "\\\\.\\pipe\\codetools-guitest-map-" + std::to_string(::GetCurrentProcessId());
+    arguments.back() = pipe;
+    guitest::App app(CODETOOLS_EXE, arguments);
+    guitest::McpClient client(pipe);
+    client.call("open_document", "{\"path\":\"" + (project.project() / "map.ctprofile").generic_string() + "\"}");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(30), [&]() { return shownRows(app, "function").size() >= 2; }));
+    app.resizeWindow(1500, 1000);
+    app.waitIdle();
+    const auto segment = [&](const char* control, std::size_t index, std::size_t count) {
+        const guitest::ScreenRect view = app.find(control);
+        postClick(app, POINT{ static_cast<LONG>(view.x + view.w * (index + 0.5) / count), static_cast<LONG>(view.y + view.h / 2) });
+    };
+    const auto becomes = [&](const std::string& kind, const std::string& expected) {
+        const bool is = waitFor(std::chrono::seconds(20), [&]() { return mapOf(app, kind) == expected; });
+        EXPECT_TRUE(is) << kind << ": " << mapOf(app, kind);
+        return is;
+    };
+    segment("profileCallsAs", 2, 3);
+    // By lines: cold files too, the largest first.
+    const std::string program = kMain;
+    ASSERT_TRUE(becomes("file", "cold.cpp 0.0% 200 lines, warm.cpp 35.0% 100 lines, hot.cpp 60.0% 40 lines, main.cpp 0.0% " +
+                                    std::to_string(std::count(program.begin(), program.end(), '\n')) + " lines"));
+    picture(app, "profileRoot", "profile_map.bmp");
+
+    // A file: only its functions.
+    const guitest::DrawnItem warmBefore = mapBox(app, "warm.cpp");
+    postClick(app, warmBefore.center());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return namesOf(shownRows(app, "function")) == "warm"; })) << namesOf(shownRows(app, "function"));
+    EXPECT_EQ(labelText(app, "profileOnlyFile"), "Only functions of warm.cpp");
+    EXPECT_TRUE(mapBox(app, "warm.cpp").selected);
+    picture(app, "profileRoot", "profile_map_file.bmp");
+    postClick(app, mapBox(app, "cold.cpp").center());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return labelText(app, "profileOnlyFile") == "No functions found in cold.cpp"; }));
+    segment("profileAllFiles", 0, 1);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return shownRows(app, "function").size() >= 2; }));
+
+    // Into a folder, and up by its title.
+    postClick(app, titleOf(mapBox(app, "text")));
+    EXPECT_TRUE(becomes("file", "hot.cpp 60.0% 40 lines"));
+    postClick(app, titleOf(app.items("profileMap").at(0)));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return mapOf(app, "file").rfind("cold.cpp 0.0% 200 lines, warm.cpp 35.0% 100 lines, hot.cpp 60.0% 40 lines", 0) == 0; })) << mapOf(app, "file");
+
+    // By time, and by lines again at the same places.
+    postClick(app, titleOf(app.items("profileMap").at(0)));
+    segment("profileMapSize", 1, 2);
+    EXPECT_TRUE(becomes("file", "hot.cpp 60.0% 40 lines, warm.cpp 35.0% 100 lines"));
+    picture(app, "profileRoot", "profile_map_time.bmp");
+    segment("profileMapSize", 0, 2);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return mapOf(app, "file").rfind("cold.cpp", 0) == 0; }));
+    EXPECT_EQ(mapBox(app, "warm.cpp").x, warmBefore.x);
+    EXPECT_EQ(app.items("profileMapLegend").at(0).text, "5.0% has no source file");
+
+    // At its hottest line, where that is now; a file without samples at the start.
+    client.call("open_document", "{\"path\":\"" + (project.project() / "draw" / "warm.cpp").generic_string() + "\"}");
+    client.call("edit_document", "{\"path\":\"" + (project.project() / "draw" / "warm.cpp").generic_string() +
+                                     "\",\"line\":1,\"column\":1,\"endLine\":1,\"endColumn\":1,\"newText\":\"\\n\\n\\n\"}");
+    client.call("open_document", "{\"path\":\"" + (project.project() / "map.ctprofile").generic_string() + "\"}");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "map.ctprofile"; }));
+    postClick(app, mapBox(app, "warm.cpp").center(), true);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "warm.cpp *"; })) << selectedTab(app);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.caret("cppEditorText").number("line") == 53; })) << app.caret("cppEditorText").number("line");
+    client.call("open_document", "{\"path\":\"" + (project.project() / "map.ctprofile").generic_string() + "\"}");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "map.ctprofile"; }));
+    postClick(app, mapBox(app, "cold.cpp").center(), true);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "cold.cpp"; })) << selectedTab(app);
+    client.call("close_document", "{\"path\":\"" + (project.project() / "draw" / "warm.cpp").generic_string() + "\",\"discard\":true}");
+    ASSERT_TRUE(app.closeWindow());
+}
+
+TEST(CodetoolsProfileTabGui, TheCodeMapByMouseAndKeys) {
+    ProfileProject project;
+    storeMap(project);
+    guitest::App app(CODETOOLS_EXE, project.arguments());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("explorerTree").visible; }));
+    app.resizeWindow(1500, 1000);
+    app.waitIdle();
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "map.ctprofile"); return true; }));
+    app.doubleClickRow("explorerTree", "map.ctprofile");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return shownRows(app, "function").size() >= 2; }));
+    app.clickSegment("profileCallsAs", 2);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(30), [&]() { return mapOf(app, "file").rfind("cold.cpp 0.0% 200 lines, warm.cpp 35.0% 100 lines, hot.cpp 60.0% 40 lines", 0) == 0; }))
+        << mapOf(app, "file");
+    const auto onlyIn = [&](const std::string& name) {
+        return waitFor(std::chrono::seconds(5), [&]() { return labelText(app, "profileOnlyFile").find(" " + name) != std::string::npos && mapBox(app, name).selected; });
+    };
+
+    // What a box says when the pointer rests on it.
+    app.hoverAt(mapBox(app, "warm.cpp").center());
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.tooltipText().find("35.0% in its own code (70 samples), 95.0% with what it calls\n100 lines") != std::string::npos; }))
+        << app.tooltipText();
+
+    // A click, and from there by keys: to the left, back, and down into the other folder.
+    app.clickAt(mapBox(app, "warm.cpp").center());
+    EXPECT_TRUE(onlyIn("warm.cpp"));
+    EXPECT_EQ(namesOf(shownRows(app, "function")), "warm");
+    app.key(VK_LEFT);
+    EXPECT_TRUE(onlyIn("cold.cpp"));
+    app.key(VK_RIGHT);
+    EXPECT_TRUE(onlyIn("warm.cpp"));
+    app.key(VK_DOWN);
+    EXPECT_TRUE(onlyIn("hot.cpp"));
+    app.key(VK_SPACE);   // the folder it is in
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return mapOf(app, "file") == "hot.cpp* 60.0% 40 lines"; })) << mapOf(app, "file");
+    app.key(VK_BACK);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return mapOf(app, "file").rfind("cold.cpp", 0) == 0; })) << mapOf(app, "file");
+
+    // Another part of the time: other numbers, the same places.
+    const guitest::DrawnItem before = mapBox(app, "warm.cpp");
+    const guitest::ScreenRect lanes = app.find("profileTimeline");
+    app.drag(POINT{ static_cast<LONG>(lanes.x + lanes.w - 5), static_cast<LONG>(lanes.y + 10) }, POINT{ static_cast<LONG>(lanes.x + lanes.w * 0.8), static_cast<LONG>(lanes.y + 10) });
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return mapBox(app, "hot.cpp").detail == "0.0% 40 lines"; })) << mapBox(app, "hot.cpp").detail;
+    EXPECT_EQ(mapBox(app, "warm.cpp").x, before.x);
+    EXPECT_EQ(mapBox(app, "warm.cpp").w, before.w);
+    app.click("profileAllTime");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return mapBox(app, "hot.cpp").detail == "60.0% 40 lines"; }));
+    app.click("profileAllFiles");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return shownRows(app, "function").size() >= 2; }));
+
+    app.clickAt(mapBox(app, "hot.cpp").center());
+    EXPECT_TRUE(onlyIn("hot.cpp"));
+    app.key(VK_RETURN);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == "hot.cpp"; })) << selectedTab(app);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.caret("cppEditorText").number("line") == 39; })) << app.caret("cppEditorText").number("line");
     ASSERT_TRUE(app.closeWindow());
 }
 
