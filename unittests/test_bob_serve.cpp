@@ -330,14 +330,18 @@ TEST(BobServe, ARequestOverTheLimitEndsTheProcess) {
     BobServer server(bobc);
     Inbox<BobFault> faults;
     BobContainment containment;
-    containment.timeLimit = std::chrono::milliseconds(1);   // starting it takes longer
+    containment.timeLimit = std::chrono::milliseconds(1);
     containment.onFault = [&](const BobFault& fault) { faults.put(fault); };
     std::string error;
     ASSERT_TRUE(server.start({}, nullptr, containment, error)) << error;
-    server.open("shop.bob", kShop, 7);
+    std::string large;   // on a busy computer a small one may be answered before anybody looks at the time
+    for (int i = 0; i < 2000; ++i) {
+        large += kShop;
+    }
+    server.open("shop.bob", large, 7);
     Inbox<bool> answers;
     server.outline("shop.bob", [&](bool ok, std::int64_t, const std::vector<BobOutlineItem>&) { answers.put(ok); });
-    ASSERT_TRUE(faults.waitFor(1));
+    ASSERT_TRUE(faults.waitFor(1)) << (answers.items().empty() ? "never ended" : "answered in time");
     EXPECT_EQ(faults.items()[0].kind, BobFault::Kind::TimeLimit);
     ASSERT_TRUE(answers.waitFor(1));
     EXPECT_FALSE(answers.items()[0]);

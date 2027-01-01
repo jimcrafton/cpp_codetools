@@ -89,4 +89,34 @@ private:
     std::uint32_t job_ = 0;
 };
 
+// Tells what changes in such a folder on the host, whoever does it: also what HostFolder writes there.
+class HostWatch {
+public:
+    // On the agent's thread; they must not block, nor free the watch.
+    struct Events {
+        // Each file as it is listed now, or as Kind::Gone when it isn't any more.
+        std::function<void(std::vector<Listed> files)> changed;
+        // Why the host looks for itself every few seconds from now on; said at the start or later.
+        std::function<void(const std::string& reason)> polling;
+        // Nothing more comes. The connection may be lost too.
+        std::function<void(const std::string& error)> ended;
+    };
+
+    // The agent outlives it.
+    explicit HostWatch(Agent& agent);
+    ~HostWatch();   // no event comes after it
+    HostWatch(const HostWatch&) = delete;
+    HostWatch& operator=(const HostWatch&) = delete;
+
+    // Blocks until nothing is missed any more: what is listed after that is complete. False: error, and no event.
+    bool start(const std::string& path, Events events, std::string& error);
+
+private:
+    struct State;
+
+    Agent& agent_;
+    std::shared_ptr<State> state_;
+    std::uint32_t job_ = 0;
+};
+
 } // namespace remote

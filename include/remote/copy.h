@@ -47,6 +47,7 @@ public:
         std::size_t askFiles = 0;               // so many files and bytes: nothing was done, Allowed::large is needed
         std::size_t askBytes = 0;
         std::vector<std::string> askDeletes;    // not deleted there yet: Allowed::deletes
+        std::vector<Listed> postponed;          // changed there, but busy here
     };
     // A file that was changed on both sides.
     struct Conflict {
@@ -75,6 +76,10 @@ public:
     bool open(std::string& error);
     // Compares everything and brings both sides together.
     Result sync(HostFolder& host, const Allowed& allowed, const std::atomic<bool>& cancel, const Progress& progress);
+    // Brings what changed on the host: what HostWatch told, or a Result postponed.
+    Result receive(HostFolder& host, const std::vector<Listed>& changed, const Allowed& allowed, const std::atomic<bool>& cancel);
+    // Files with unsaved edits in an editor: the host's version isn't written here, nor its deletion done, so that saving them finds the conflict.
+    void setBusy(const std::vector<std::string>& paths);
     // Sends what changed here among these files and folders (relative, '/').
     Result send(HostFolder& host, const std::vector<std::string>& changed, const Allowed& allowed, const std::atomic<bool>& cancel);
 
@@ -115,6 +120,11 @@ private:
     void scan(const std::string& below, std::map<std::string, Here>& found) const;
     // The files these files and folders are, here or in the records.
     std::set<std::string> filesOf(const std::vector<std::string>& among) const;
+    // Brings the host's version of these files. here: all files here, when `files` is the whole list; null: only some.
+    // there: those of them that belong here. Adds what is to be sent. False: it isn't finished, or a question comes first.
+    bool bring(HostFolder& host, const std::vector<Listed>& files, const std::map<std::string, Here>* here, const Allowed& allowed, const std::atomic<bool>& cancel,
+               const Progress& progress, std::map<std::string, Listed>& there, std::vector<std::string>& changed, std::vector<std::string>& missing, Result& result);
+    void dropConflict(const std::string& path);
     // What was built here is this computer's: it is never sent.
     bool builtHere(const std::string& path) const;
     bool readHere(const std::string& path, std::string& bytes, Here& here) const;   // false: gone, or it changes
@@ -144,6 +154,7 @@ private:
     const std::string path_;
     const Limits limits_;
     std::filesystem::path root_;            // folder_, without links
+    std::set<std::string> busy_;            // lower-cased
     std::set<std::string> checked_;         // folders of it that no link leads out of; for one sync() or send()
     std::map<std::string, Entry> entries_;
     std::FILE* list_ = nullptr;    // the entries, the last one of a file counts; held so that nobody else writes it

@@ -93,6 +93,8 @@ namespace codetools
             bool ready = false;        // its records are open
             std::shared_ptr<remote::Agent> agent;           // the channel's
             std::unique_ptr<remote::HostFolder> channel;
+            std::unique_ptr<remote::HostWatch> watch;       // its events are posted to us, with our id
+            std::map<std::string, remote::Listed> arrivals; // what it told; only the UI thread has these
             bool large = false;        // the user said yes to its size
         };
         struct Work
@@ -100,6 +102,8 @@ namespace codetools
             bool sync = false;
             bool look = false;                   // not connected: only finds what waits
             std::vector<Settle> settles;
+            std::vector<remote::Listed> arrivals;   // changed on the host
+            std::vector<std::string> busy;          // with unsaved edits
             std::map<std::string, bool> paths;   // true: more than its content may have changed
             remote::HostCopy::Allowed allowed;
         };
@@ -107,7 +111,7 @@ namespace codetools
         {
             remote::HostCopy::Result result;
             std::vector<std::string> waiting;    // of a look
-            std::vector<std::string> problems;   // of the settles
+            std::vector<std::string> problems;   // of the settles, and that the host can't be watched
             bool ready = false;
         };
 
@@ -132,7 +136,12 @@ namespace codetools
 
         void step();   // starts the next work, when there is some and nothing runs
         void begin(const std::shared_ptr<Project>& project, Work work);
-        static Done run(Project& project, const std::shared_ptr<remote::Agent>& agent, const Work& work, const std::atomic<bool>& cancel, const remote::HostCopy::Progress& progress);
+        std::shared_ptr<Project> projectOf(std::uint64_t id) const;   // open or opening; null: neither any more
+        std::vector<std::string> busyFiles() const;
+        void takePostponed();
+        remote::HostWatch::Events watchEvents(std::uint64_t id);
+        static Done run(Project& project, const std::shared_ptr<remote::Agent>& agent, const Work& work, const std::atomic<bool>& cancel, const remote::HostCopy::Progress& progress,
+                        const remote::HostWatch::Events& events);
         void finished(std::uint64_t id, const Work& work, const Done& done);
         void openingFinished(const Work& work, const Done& done);
         void handle(const Work& work, const Done& done);
@@ -165,6 +174,7 @@ namespace codetools
         std::map<std::string, bool> pending_;
         std::set<std::string> waiting_;      // to be sent, found without a connection
         std::set<std::string> held_;         // deleted here; the user hasn't said whether there too
+        std::map<std::string, remote::Listed> postponed_;   // changed on the host, with unsaved edits here
         std::vector<Settle> settles_;
         std::set<std::string> said_;         // notes, once each
         std::vector<std::string> answered_;  // deleted here, and the user has said: to be done as `deletes_` says

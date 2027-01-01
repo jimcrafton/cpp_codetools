@@ -3,6 +3,7 @@
 #include "folder.h"
 #include "jobs.h"
 #include "push.h"
+#include "watch.h"
 
 #include <remote/agent.h>
 #include <remote/link.h>
@@ -86,7 +87,8 @@ int main(int argc, char** argv) {
         const bool terminal = message.type == "terminal";
         const bool folder = message.type == "folder";
         const bool browse = message.type == "browse";
-        if (!process && !push && !terminal && !folder && !browse && message.type != "tools") {
+        const bool watch = message.type == "watch";
+        if (!process && !push && !terminal && !folder && !browse && !watch && message.type != "tools") {
             return true;   // for a job that has ended
         }
         link->open(message.channel);
@@ -112,6 +114,8 @@ int main(int argc, char** argv) {
         }
         if (folder) {
             jobs[message.channel] = std::make_unique<agent::FolderJob>(*link, message, *env);
+        } else if (watch) {
+            jobs[message.channel] = std::make_unique<agent::WatchJob>(*link, message, *env);
         } else if (process) {
             jobs[message.channel] = std::make_unique<agent::ProcessJob>(*link, message, *env);
         } else {

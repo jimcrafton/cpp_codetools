@@ -35,7 +35,7 @@ if(CPPCODETOOLS_AGENT AND CODETOOLS_AGENT_CPU)
             ${CMAKE_CURRENT_SOURCE_DIR}/src/build/lines.h ${CMAKE_CURRENT_SOURCE_DIR}/include/build/process.h
             ${CMAKE_CURRENT_SOURCE_DIR}/src/mcp/json.cpp ${CMAKE_CURRENT_SOURCE_DIR}/include/mcp/json.h
             ${CMAKE_CURRENT_SOURCE_DIR}/src/remote/link.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/remote/sha256.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/remote/work.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/unittests/test_agent_posix.cpp ${CMAKE_CURRENT_SOURCE_DIR}/unittests/test_agent_folder.cpp ${CMAKE_CURRENT_SOURCE_DIR}/unittests/test_remote_link.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/unittests/test_agent_posix.cpp ${CMAKE_CURRENT_SOURCE_DIR}/unittests/test_agent_folder.cpp ${CMAKE_CURRENT_SOURCE_DIR}/unittests/test_agent_watch.cpp ${CMAKE_CURRENT_SOURCE_DIR}/unittests/test_remote_link.cpp
         COMMENT "Building codetools_agent for Linux ${CODETOOLS_AGENT_CPU} in WSL"
         VERBATIM)
     add_custom_target(codetools_agent DEPENDS "${CODETOOLS_AGENT_PROGRAM}")

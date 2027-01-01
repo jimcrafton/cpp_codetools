@@ -39,6 +39,8 @@ TEST(HostFolderRules, WhatTheHostSaysIsChecked) {
     EXPECT_EQ(file.path, "a b/c d");
     EXPECT_EQ(file.size, 12u);
     EXPECT_EQ(file.kind, Listed::Kind::Program);
+    ASSERT_TRUE(Listed::read(std::string("- 0 1-2 src/gone.cpp") + '\0', at = 0, file));
+    EXPECT_EQ(file.kind, Listed::Kind::Gone);
     for (const char* bad : {"f 1 1 ../x", "f 1 1 /x", "f 1 1 ", "f 1 1", "f -1 1 x", "f 1 z x", "q 1 1 x", "f  1 x", "", "f 9999999999999999 1 x"}) {
         at = 0;
         EXPECT_FALSE(Listed::read(std::string(bad) + '\0', at, file)) << bad;

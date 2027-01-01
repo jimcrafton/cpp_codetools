@@ -39,7 +39,16 @@ The IDE works on a copy, so nothing else needs to know of hosts. `remote::HostCo
 in `<copy>.host` beside the copy, have for each file the SHA-256, the host's stamp and the text that both sides last had. `sync()` compares everything,
 `send()` only the files named, and `changed()` says without the host what waits. A file changed on both sides becomes a `Conflict` and is left alone until
 `keepMine()` or `takeTheirs()`. `HostFolderController` runs it, fed by a watcher on the copy and by `onSaved`; its own writes come back through the
-watcher and are found to be the same. That a folder is a host's copy is in the private state (`PrivateState::hostFolder`), never in the folder:
+watcher and are found to be the same.
+
+What changes on the host comes from the agent's `watch` job (`src/agent/watch.cpp`), through `remote::HostWatch`. inotify only says that something
+happened; the agent then lists the files again and tells which ones differ from its last list, so git's rules hold and the order of events doesn't
+matter. It watches folders that git doesn't ignore. Where the system can't tell, it lists every few seconds. `HostCopy::receive()` brings
+just those files, by the same rules as `sync()` (both use `bring()`). The watch starts before the first list, so nothing falls between them. News of
+our own writes is recognised by the stamp. Files with unsaved edits are given to `setBusy()`: they are postponed, not replaced, so the later save finds
+the conflict and the merge editor opens instead of a "reload?" question.
+
+That a folder is a host's copy is in the private state (`PrivateState::hostFolder`), never in the folder:
 otherwise a cloned project could name a host's folder to write into.
 
 ## Running

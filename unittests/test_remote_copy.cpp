@@ -9,10 +9,13 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -415,4 +418,196 @@ TEST_F(RemoteCopy, FiveThousandFiles) {
     start = Clock::now();
     EXPECT_EQ(send({"d1/f1.txt"}).sent.size(), 1u);
     std::cout << ", one save " << took(start) << "\n";
+}
+
+// ---- what changes on the host (RH-6c) ----
+
+class RemoteWatch : public RemoteCopy {
+protected:
+    void TearDown() override {
+        watch_.reset();
+        RemoteCopy::TearDown();
+    }
+    void watch() {
+        HostWatch::Events events;
+        events.changed = [this](std::vector<Listed> files) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (const Listed& file : files) {
+                told_[file.path] = file;
+            }
+            ++batches_;
+            changed_.notify_all();
+        };
+        events.polling = [this](const std::string& reason) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            polling_ = reason;
+        };
+        events.ended = [this](const std::string& error) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            ended_ = error.empty() ? "ended" : error;
+            changed_.notify_all();
+        };
+        watch_ = std::make_unique<HostWatch>(host_->agent);
+        std::string error;
+        ASSERT_TRUE(watch_->start(path_, events, error)) << error;
+        EXPECT_EQ(polling_, "");
+    }
+    // The next changes, once all these files are among them.
+    std::vector<Listed> told(const Names& wanted) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        EXPECT_TRUE(changed_.wait_for(lock, std::chrono::seconds(10), [&]() {
+            return std::all_of(wanted.begin(), wanted.end(), [this](const std::string& path) { return told_.count(path) != 0; });
+        }));
+        std::vector<Listed> files;
+        for (const auto& [path, file] : told_) {
+            files.push_back(file);
+        }
+        told_.clear();
+        return files;
+    }
+    HostCopy::Result receive(const std::vector<Listed>& files, HostCopy::Allowed allowed = {}) {
+        HostCopy::Result result = copy_->receive(*folder_, files, allowed, cancel_);
+        EXPECT_EQ(result.error, "");
+        return result;
+    }
+
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::map<std::string, Listed> told_;
+    std::size_t batches_ = 0;
+    std::string polling_;
+    std::string ended_;
+    std::unique_ptr<HostWatch> watch_;
+};
+
+TEST_F(RemoteWatch, ACheckoutThereComesHere) {
+    there("git init -q -b main . && printf one > a.txt && mkdir src old && printf b > src/b.txt && printf o > old/o.txt && printf '*.log' > .gitignore && git add -A && "
+          "git -c user.name=t -c user.email=t@t commit -qm one && git switch -qc other && git rm -rq old && printf two > a.txt && mkdir new && printf n > new/n.txt && git add -A && "
+          "git -c user.name=t -c user.email=t@t commit -qm two && git switch -q main");
+    open();
+    watch();
+    ASSERT_FALSE(HasFatalFailure());
+    sync();
+    there("git switch -q other && printf l > made.log");
+    HostCopy::Result result = receive(told({"a.txt", "new/n.txt", "old/o.txt"}));
+    EXPECT_EQ(sorted(result.fetched), "a.txt new/n.txt");
+    EXPECT_EQ(sorted(result.removed), "old/o.txt");
+    EXPECT_EQ(sorted(result.sent), "");
+    EXPECT_EQ(read("a.txt"), "two");
+    EXPECT_FALSE(here("old"));
+    EXPECT_FALSE(here("made.log"));
+
+    // What was sent from here comes back as news, and is none.
+    write("src/b.txt", "from here");
+    EXPECT_EQ(sorted(send({"src/b.txt"}).sent), "src/b.txt");
+    result = receive(told({"src/b.txt"}));
+    EXPECT_EQ(sorted(result.fetched) + sorted(result.sent) + sorted(result.conflicts), "");
+    EXPECT_EQ(read("src/b.txt"), "from here");
+}
+
+TEST_F(RemoteWatch, WhatIsChangedHereTooIsNotReplaced) {
+    there("printf one > a.txt && printf one > b.txt && printf one > c.txt && printf one > d.txt");
+    open();
+    watch();
+    ASSERT_FALSE(HasFatalFailure());
+    sync();
+    write("a.txt", "mine");
+    copy_->setBusy({"B.txt", "c.txt"});   // unsaved in an editor
+    there("printf theirs > a.txt && printf theirs > b.txt && rm c.txt && printf theirs > d.txt");
+    const std::vector<Listed> news = told({"a.txt", "b.txt", "c.txt", "d.txt"});
+    HostCopy::Result result = receive(news);
+    EXPECT_EQ(sorted(result.conflicts), "a.txt");
+    EXPECT_EQ(sorted(result.fetched), "d.txt");
+    EXPECT_EQ(sorted(result.removed), "");
+    ASSERT_EQ(result.postponed.size(), 2u);
+    EXPECT_EQ(read("a.txt") + read("b.txt") + read("c.txt"), "mineoneone");
+    EXPECT_EQ(sorted(receive(news).conflicts), "") << "known already";
+
+    // b is saved: both changed it. c is closed without: it goes.
+    const std::vector<Listed> postponed = result.postponed;
+    copy_->setBusy({});
+    write("b.txt", "mine");
+    result = receive(postponed);
+    EXPECT_EQ(sorted(result.conflicts), "b.txt");
+    EXPECT_EQ(sorted(result.removed), "c.txt");
+    EXPECT_EQ(there("cat a.txt b.txt"), "theirstheirs");
+
+    // The host takes its change back: nothing is left to ask about, and mine goes.
+    there("printf one > a.txt");
+    result = receive(told({"a.txt"}));
+    EXPECT_EQ(sorted(result.sent), "a.txt");
+    EXPECT_EQ(sorted(copy_->conflicts()), "b.txt");
+    EXPECT_EQ(there("cat a.txt"), "mine");
+
+    // The whole comparison leaves a busy file alone too.
+    copy_->setBusy({"d.txt"});
+    there("printf again > d.txt");
+    result = sync();
+    ASSERT_EQ(result.postponed.size(), 1u);
+    EXPECT_EQ(result.postponed.front().path, "d.txt");
+    EXPECT_EQ(read("d.txt"), "theirs");
+}
+
+TEST_F(RemoteWatch, NamesWindowsCanNotTellApartAndLimits) {
+    there("printf one > a.txt && printf one > b.txt");
+    HostCopy::Limits limits;
+    limits.files = 4;
+    open(limits);
+    watch();
+    ASSERT_FALSE(HasFatalFailure());
+    sync();
+    there("printf two > A.txt && ln -s a.txt link && mv b.txt B.txt");
+    HostCopy::Result result = receive(told({"A.txt", "link", "b.txt", "B.txt"}));
+    EXPECT_EQ(sorted(result.fetched), "B.txt") << "only its capitals changed";
+    EXPECT_NE(all(result.notes).find("Windows can't tell two names apart, so the first stays on the host: A.txt / a.txt"), std::string::npos) << all(result.notes);
+    EXPECT_NE(all(result.notes).find("Links stay on the host: link"), std::string::npos) << all(result.notes);
+    EXPECT_EQ(read("a.txt"), "one");
+
+    there("printf 1 > c1 && printf 1 > c2 && printf 1 > c3");
+    const std::vector<Listed> many = told({"c1", "c2", "c3"});
+    EXPECT_EQ(receive(many).askFiles, 5u);
+    EXPECT_FALSE(here("c1"));
+    HostCopy::Allowed allowed;
+    allowed.large = true;
+    EXPECT_EQ(sorted(receive(many, allowed).fetched), "c1 c2 c3");
+}
+
+TEST_F(RemoteWatch, EndsWithTheConnectionAndSaysSo) {
+    there("printf one > a.txt");
+    HostWatch wrong(host_->agent);
+    std::string error;
+    EXPECT_FALSE(wrong.start("/etc", {}, error));
+    EXPECT_NE(error.find("it belongs to the system"), std::string::npos) << error;
+    watch();
+    ASSERT_FALSE(HasFatalFailure());
+    host_->agent.stop();
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        EXPECT_TRUE(changed_.wait_for(lock, std::chrono::seconds(10), [this]() { return !ended_.empty(); }));
+    }
+    HostWatch late(host_->agent);
+    EXPECT_FALSE(late.start(path_, {}, error));
+}
+
+TEST_F(RemoteWatch, FiveThousandFiles) {
+    there("mkdir -p s && cd s && for d in $(seq 50); do mkdir d$d; for f in $(seq 100); do echo $d $f > d$d/f$f.cpp; done; done; cd .. && git init -q . && git add -A && "
+          "git -c user.name=t -c user.email=t@t commit -qm one");
+    open();
+    const auto began = std::chrono::steady_clock::now();
+    watch();
+    ASSERT_FALSE(HasFatalFailure());
+    const auto watched = std::chrono::steady_clock::now();
+    sync();
+    const auto ms = [](auto time) { return std::chrono::duration_cast<std::chrono::milliseconds>(time).count(); };
+    std::cout << "watching after " << ms(watched - began) << " ms\n";
+    there("for d in $(seq 50); do echo new > s/d$d/f1.cpp; done");
+    Names wanted;
+    for (int i = 1; i <= 50; ++i) {
+        wanted.push_back("s/d" + std::to_string(i) + "/f1.cpp");
+    }
+    const auto changed = std::chrono::steady_clock::now();
+    const std::vector<Listed> news = told(wanted);
+    const auto heard = std::chrono::steady_clock::now();
+    EXPECT_EQ(receive(news).fetched.size(), 50u);
+    std::cout << "50 of 5,000 files: told after " << ms(heard - changed) << " ms, fetched in " << ms(std::chrono::steady_clock::now() - heard) << " ms\n";
 }

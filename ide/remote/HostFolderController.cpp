@@ -83,6 +83,13 @@ namespace codetools
             folderChanged(folder);
             return newui::SyncReturn::Ignored;
         });
+        connect(context.documents->tabs().onStateChanged, [this](CodeToolsVsix::DocumentTabs&) {
+            if (!postponed_.empty() && !working_)
+            {
+                step();   // one may have no unsaved edits any more
+            }
+            return newui::SyncReturn::Ignored;
+        });
         connect(context.documents->onSaved, [this](DocumentsController&, const std::string& file) {
             // The watcher would tell too, a little later.
             const std::string relative = relativeOf(file);
@@ -105,6 +112,13 @@ namespace codetools
             if (thread->joinable())
             {
                 thread->join();
+            }
+        }
+        for (const std::shared_ptr<Project>& project : { open_, opening_ })
+        {
+            if (project != nullptr)
+            {
+                project->watch.reset();   // it posts to us
             }
         }
         if (newui::RunLoop::current())
@@ -342,6 +356,7 @@ namespace codetools
         pending_.clear();
         waiting_.clear();
         held_.clear();
+        postponed_.clear();
         settles_.clear();
         said_.clear();
         answered_.clear();
@@ -477,6 +492,7 @@ namespace codetools
         {
             if (connectedTo(*opening_))
             {
+                opening_->arrivals.clear();   // all is compared
                 Work work;
                 work.sync = true;
                 work.allowed.large = opening_->large;
@@ -518,12 +534,25 @@ namespace codetools
             pending_.emplace(path, true);
         }
         waiting_.clear();
-        if (!sync_ && settles_.empty() && pending_.empty())
+        takePostponed();
+        if (!sync_ && settles_.empty() && pending_.empty() && open_->arrivals.empty())
         {
             return;
         }
         work.sync = sync_ || pending_.count(std::string()) != 0;
         sync_ = false;
+        if (work.sync)
+        {
+            postponed_.clear();   // found again
+        }
+        else
+        {
+            for (const auto& [path, file] : open_->arrivals)
+            {
+                work.arrivals.push_back(file);
+            }
+        }
+        open_->arrivals.clear();
         work.settles = std::move(settles_);
         settles_.clear();
         work.paths = std::move(pending_);
@@ -531,8 +560,89 @@ namespace codetools
         begin(open_, std::move(work));
     }
 
+    std::shared_ptr<HostFolderController::Project> HostFolderController::projectOf(std::uint64_t id) const
+    {
+        return open_ != nullptr && open_->id == id ? open_ : opening_ != nullptr && opening_->id == id ? opening_ : nullptr;
+    }
+
+    std::vector<std::string> HostFolderController::busyFiles() const
+    {
+        std::vector<std::string> files;
+        const CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
+        for (std::size_t i = 0; i < tabs.count(); ++i)
+        {
+            const CodeToolsVsix::NativeEditor* editor = tabs.editorAt(i);
+            const std::string relative = editor != nullptr && editor->isDirty() ? relativeOf(newui::wideToUtf8(tabs.pathAt(i))) : std::string();
+            if (!relative.empty())
+            {
+                files.push_back(relative);
+            }
+        }
+        return files;
+    }
+
+    void HostFolderController::takePostponed()
+    {
+        if (postponed_.empty())
+        {
+            return;
+        }
+        std::set<std::string> busy;
+        for (const std::string& path : busyFiles())
+        {
+            busy.insert(newui::toLowerCase(path));
+        }
+        for (auto it = postponed_.begin(); it != postponed_.end();)
+        {
+            const bool still = busy.count(newui::toLowerCase(it->first)) != 0;
+            if (!still)
+            {
+                open_->arrivals.emplace(it->first, it->second);   // a newer one stays
+            }
+            it = still ? std::next(it) : postponed_.erase(it);
+        }
+    }
+
+    remote::HostWatch::Events HostFolderController::watchEvents(std::uint64_t id)
+    {
+        remote::HostWatch::Events events;
+        newui::RunLoop* loop = &newui::RunLoop::current();
+        events.changed = [this, id, loop](std::vector<remote::Listed> files) {
+            loop->post(this, [this, id, files = std::move(files)]() {
+                if (const std::shared_ptr<Project> project = projectOf(id))
+                {
+                    for (const remote::Listed& file : files)
+                    {
+                        project->arrivals[file.path] = file;
+                    }
+                    stuck_ = false;
+                    step();
+                }
+            });
+        };
+        events.polling = [this, id, loop](const std::string& reason) {
+            loop->post(this, [this, id, reason]() {
+                if (const std::shared_ptr<Project> project = projectOf(id))
+                {
+                    OutputController::append(project->path + " on " + project->name + " is looked through every few seconds for changes: " + reason);
+                }
+            });
+        };
+        events.ended = [this, id, loop](const std::string& error) {
+            loop->post(this, [this, id, error]() {
+                const std::shared_ptr<Project> project = projectOf(id);
+                if (project != nullptr && connectedTo(*project))
+                {
+                    say("Changes on " + project->name + " aren't seen any more until you connect again: " + error);
+                }
+            });
+        };
+        return events;
+    }
+
     void HostFolderController::begin(const std::shared_ptr<Project>& project, Work work)
     {
+        work.busy = project == open_ ? busyFiles() : std::vector<std::string>();
         if (worker_.joinable())
         {
             worker_.join();   // it has ended: working_ is false
@@ -549,8 +659,8 @@ namespace codetools
                 loop->post(this, [this, name, done, all]() { context_->status("Copying from " + name + ": " + std::to_string(done) + " of " + std::to_string(all)); });
             }
         };
-        worker_ = std::thread([this, loop, progress, project = project, work = std::move(work), agent = work.look ? nullptr : hosts_->agent()]() mutable {
-            Done done = run(*project, agent, work, cancel_, progress);
+        worker_ = std::thread([this, loop, progress, events = watchEvents(project->id), project = project, work = std::move(work), agent = work.look ? nullptr : hosts_->agent()]() mutable {
+            Done done = run(*project, agent, work, cancel_, progress, events);
             const std::uint64_t id = project->id;
             project.reset();   // the last one, when the folder was closed meanwhile: its records are free then
             loop->post(this, [this, id, work = std::move(work), done = std::move(done)]() {
@@ -563,7 +673,7 @@ namespace codetools
     }
 
     HostFolderController::Done HostFolderController::run(Project& project, const std::shared_ptr<remote::Agent>& agent, const Work& work, const std::atomic<bool>& cancel,
-                                                         const HostCopy::Progress& progress)
+                                                         const HostCopy::Progress& progress, const remote::HostWatch::Events& events)
     {
         Done done;
         done.ready = project.ready || project.copy->open(done.result.error);
@@ -590,6 +700,7 @@ namespace codetools
         if (project.agent != agent || project.channel == nullptr || project.channel->ended())
         {
             project.channel.reset();
+            project.watch.reset();   // before its agent
             project.agent = agent;
             project.channel = std::make_unique<remote::HostFolder>(*agent);
             std::string real;
@@ -598,7 +709,15 @@ namespace codetools
                 project.channel.reset();
                 return done;
             }
+            // Before anything is listed: what changes after that is told.
+            project.watch = std::make_unique<remote::HostWatch>(*agent);
+            std::string error;
+            if (!project.watch->start(project.path, events, error))
+            {
+                done.problems.push_back("Changes on " + project.name + " are only seen when you connect: " + error);
+            }
         }
+        project.copy->setBusy(work.busy);
         for (const Settle& settle : work.settles)
         {
             std::string problem;
@@ -612,7 +731,29 @@ namespace codetools
                 done.problems.push_back(problem);
             }
         }
-        done.result = work.sync ? project.copy->sync(*project.channel, work.allowed, cancel, progress) : project.copy->send(*project.channel, paths, work.allowed, cancel);
+        if (work.sync)
+        {
+            done.result = project.copy->sync(*project.channel, work.allowed, cancel, progress);
+            return done;
+        }
+        HostCopy::Result came;
+        if (!work.arrivals.empty())
+        {
+            came = project.copy->receive(*project.channel, work.arrivals, work.allowed, cancel);
+            if (!came.error.empty() || came.askFiles != 0)
+            {
+                done.result = std::move(came);
+                return done;
+            }
+        }
+        done.result = project.copy->send(*project.channel, paths, work.allowed, cancel);
+        const auto join = [](std::vector<std::string>& to, const std::vector<std::string>& from) { to.insert(to.begin(), from.begin(), from.end()); };
+        join(done.result.notes, came.notes);
+        join(done.result.fetched, came.fetched);
+        join(done.result.removed, came.removed);
+        join(done.result.sent, came.sent);
+        join(done.result.conflicts, came.conflicts);
+        done.result.postponed = std::move(came.postponed);
         return done;
     }
 
@@ -692,7 +833,7 @@ namespace codetools
                 note(path, structure);
             }
             settles_.insert(settles_.begin(), work.settles.begin(), work.settles.end());
-            sync_ = sync_ || work.sync;
+            sync_ = sync_ || work.sync || !work.arrivals.empty();
             stuck_ = !done.ready || connectedTo(*open_);
             if (stuck_)
             {
@@ -706,6 +847,10 @@ namespace codetools
             const bool yes = askLarge(*open_, result);
             if (open_ != nullptr && open_->id == id)
             {
+                for (const auto& [path, structure] : work.paths)
+                {
+                    note(path, structure);
+                }
                 open_->large = yes;
                 sync_ = true;
                 stuck_ = !yes;
@@ -716,9 +861,21 @@ namespace codetools
             }
             return;
         }
-        for (const std::string& path : result.deleted)
+        for (const std::vector<std::string>* paths : { &result.deleted, &result.fetched })
         {
-            held_.erase(path);
+            for (const std::string& path : *paths)
+            {
+                held_.erase(path);
+            }
+        }
+        for (const std::string& path : result.conflicts)
+        {
+            postponed_.erase(path);
+        }
+        for (const remote::Listed& file : result.postponed)
+        {
+            postponed_[file.path] = file;
+            say(file.path + " was changed on " + open_->name + " too. Save yours to merge them, or close it without saving to get the host's.");
         }
         if (!result.askDeletes.empty())
         {
@@ -801,6 +958,14 @@ namespace codetools
         else if (!result.sent.empty())
         {
             context_->status("Saved on " + host + ": " + counted(result.sent.size(), "file"));
+        }
+        else if (result.fetched.size() + result.removed.size() == 1)
+        {
+            context_->status("Changed on " + host + ": " + (result.fetched.empty() ? result.removed : result.fetched).front());
+        }
+        else if (!result.fetched.empty() || !result.removed.empty())
+        {
+            context_->status("Changed on " + host + ": " + counted(result.fetched.size() + result.removed.size(), "file"));
         }
         else if (!result.deleted.empty())
         {
@@ -942,6 +1107,10 @@ namespace codetools
             for (const std::string& path : waiting_)
             {
                 notes[local(path).wstring()] = "not sent yet";
+            }
+            for (const auto& [path, file] : postponed_)
+            {
+                notes[local(path).wstring()] = "changed on " + open_->name + " too";
             }
             for (const std::string& path : conflicts())
             {

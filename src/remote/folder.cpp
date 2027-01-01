@@ -389,4 +389,91 @@ HostFolder::Change HostFolder::removeFolder(const std::string& path) {
     return change("remove-folder", "{\"path\":" + mcp::jsonQuote(path) + "}", {});
 }
 
+struct HostWatch::State {
+    std::mutex mutex;   // held while an event is called
+    std::condition_variable changed;
+    Events events;
+    std::string text;
+    std::vector<Listed> files;
+    std::string error;
+    bool watching = false;
+    bool ended = false;   // or what came makes no sense, or nobody listens any more
+};
+
+HostWatch::HostWatch(Agent& agent) : agent_(agent), state_(std::make_shared<State>()) {}
+
+HostWatch::~HostWatch() {
+    bool ended = false;
+    {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        ended = state_->ended;
+        state_->ended = true;
+    }
+    if (job_ != 0 && (!ended || state_->error == kNonsense)) {
+        agent_.cancel(job_);
+    }
+}
+
+bool HostWatch::start(const std::string& path, Events events, std::string& error) {
+    if (job_ != 0) {
+        throw std::runtime_error("HostWatch::start: it is started already");
+    }
+    state_->events = std::move(events);
+    job_ = agent_.open("watch", "{\"path\":" + mcp::jsonQuote(path) + "}", [state = state_](Message& message) {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->ended) {
+            return true;
+        }
+        const auto end = [&state](const std::string& why) {
+            state->ended = true;
+            state->error = why;
+            state->files.clear();
+            if (state->watching) {
+                state->events.ended(why);
+            }
+            state->changed.notify_all();
+        };
+        if (message.type == "end") {
+            end(shown(message.text("error")));
+        } else if (message.type == "watching" || message.type == "changed") {
+            const std::string reason = shown(message.text("polling"));
+            state->watching = true;
+            state->changed.notify_all();
+            if (!reason.empty()) {
+                state->events.polling(reason);
+            }
+            if (!state->text.empty()) {
+                end(kNonsense);
+            } else if (!state->files.empty()) {
+                state->events.changed(std::move(state->files));
+                state->files.clear();
+            }
+        } else if (message.type == "data") {
+            state->text += message.data;
+            std::size_t at = 0;
+            while (state->text.find('\0', at) != std::string::npos) {
+                Listed file;
+                if (!Listed::read(state->text, at, file) || state->files.size() > kMaxListed) {
+                    end(kNonsense);
+                    return true;
+                }
+                state->files.push_back(std::move(file));
+            }
+            state->text.erase(0, at);
+            if (state->text.size() > 2 * kMaxPathBytes) {
+                end(kNonsense);
+            }
+        }
+        return true;
+    });
+    if (job_ == 0) {
+        error = "not connected";
+        return false;
+    }
+    std::unique_lock<std::mutex> lock(state_->mutex);
+    state_->changed.wait(lock, [this]() { return state_->watching || state_->ended; });
+    error = state_->watching ? std::string() : state_->error.empty() ? "stopped" : state_->error;
+    return state_->watching;
+}
+
 } // namespace remote

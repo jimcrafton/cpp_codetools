@@ -205,7 +205,7 @@ std::string Listed::text() const {
 
 bool Listed::read(const std::string& list, std::size_t& at, Listed& out) {
     std::vector<std::string> parts;
-    if (!partsAt(list, at, 4, parts) || parts[0].size() != 1 || std::string("fxlm").find(parts[0]) == std::string::npos || !numberOf(parts[1], out.size)) {
+    if (!partsAt(list, at, 4, parts) || parts[0].size() != 1 || std::string("fxlm-").find(parts[0]) == std::string::npos || !numberOf(parts[1], out.size)) {
         return false;
     }
     out.kind = static_cast<Kind>(parts[0][0]);

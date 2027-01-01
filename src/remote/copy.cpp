@@ -405,15 +405,68 @@ HostCopy::Result HostCopy::sync(HostFolder& host, const Allowed& allowed, const 
     if (!list.git) {
         result.notes.push_back("Without git there, build folders, build output and files that look like keys are left out");
     }
+    std::map<std::string, Here> here;
+    scan({}, here);
+    std::vector<std::string> changed;
+    std::vector<std::string> missing;
+    std::map<std::string, Listed> there;
+    if (!bring(host, list.files, &here, allowed, cancel, progress, there, changed, missing, result)) {
+        return result;
+    }
+    std::vector<std::string> fresh;
+    for (const auto& [path, file] : here) {
+        if (entries_.count(path) == 0 && there.count(path) == 0 && !conflict(path) && find(path)) {
+            fresh.push_back(path);
+        }
+    }
+    send(host, changed, std::move(missing), fresh, allowed, cancel, result);
+    return result;
+}
+
+HostCopy::Result HostCopy::receive(HostFolder& host, const std::vector<Listed>& files, const Allowed& allowed, const std::atomic<bool>& cancel) {
+    Result result;
+    checked_.clear();
+    std::vector<std::string> changed;
+    std::vector<std::string> missing;   // the watcher here has told of those
+    std::map<std::string, Listed> there;
+    if (bring(host, files, nullptr, allowed, cancel, {}, there, changed, missing, result) && !changed.empty()) {
+        send(host, changed, {}, {}, allowed, cancel, result);
+    }
+    return result;
+}
+
+void HostCopy::setBusy(const std::vector<std::string>& paths) {
+    busy_.clear();
+    for (const std::string& path : paths) {
+        busy_.insert(lower(path));
+    }
+}
+
+bool HostCopy::bring(HostFolder& host, const std::vector<Listed>& files, const std::map<std::string, Here>* here, const Allowed& allowed, const std::atomic<bool>& cancel,
+                     const Progress& progress, std::map<std::string, Listed>& there, std::vector<std::string>& changed, std::vector<std::string>& missing, Result& result) {
+    const bool all = here != nullptr;
     std::vector<std::string> links;
     std::vector<std::string> modules;
     std::vector<std::string> names;
     std::vector<std::string> large;
     std::vector<std::string> twice;
+    std::set<std::string> old;
     std::map<std::string, std::string> spelled;   // lower-cased, as first seen
-    std::map<std::string, Listed> there;
     std::size_t bytes = 0;
-    for (const Listed& file : list.files) {
+    for (const Listed& file : files) {
+        const auto entry = entries_.find(file.path);
+        const bool known = entry != entries_.end();
+        if (!all) {
+            const std::optional<Conflict> open = conflict(file.path);
+            const bool gone = file.kind == Listed::Kind::Gone;
+            if (gone ? open && open->gone : (known && entry->second.stamp == file.stamp) || (open && !open->gone && open->stamp == file.stamp)) {
+                old.insert(file.path);   // our own change, or one that is known already
+                continue;
+            }
+        }
+        if (file.kind == Listed::Kind::Gone) {
+            continue;
+        }
         if (file.kind == Listed::Kind::Link) {
             links.push_back(shown(file.path));
         } else if (file.kind == Listed::Kind::Module) {
@@ -425,10 +478,7 @@ HostCopy::Result HostCopy::sync(HostFolder& host, const Allowed& allowed, const 
         } else if (!spelled.emplace(lower(file.path), file.path).second) {
             twice.push_back(shown(file.path) + " / " + shown(spelled[lower(file.path)]));
         } else {
-            const auto entry = entries_.find(file.path);
-            if (entry == entries_.end() || entry->second.stamp != file.stamp) {
-                bytes += file.size;
-            }
+            bytes += !known || entry->second.stamp != file.stamp ? file.size : 0;
             there[file.path] = file;
         }
     }
@@ -437,31 +487,38 @@ HostCopy::Result HostCopy::sync(HostFolder& host, const Allowed& allowed, const 
     note(result.notes, names, "Windows can't have these names, so they stay on the host");
     note(result.notes, large, "Files over " + std::to_string(limits_.fileBytes >> 20) + " MB stay on the host");
     note(result.notes, twice, "Windows can't tell two names apart, so the first stays on the host");
-    if (!allowed.large && (there.size() > limits_.files || bytes > limits_.bytes)) {
-        result.askFiles = there.size();
+    const std::size_t count = there.size() + (all ? 0 : entries_.size());
+    if (!allowed.large && !there.empty() && (count > limits_.files || bytes > limits_.bytes)) {
+        result.askFiles = count;
         result.askBytes = bytes;
-        return result;
+        return false;
     }
 
-    std::map<std::string, Here> here;
-    scan({}, here);
-    const auto hereOf = [&here](const std::string& path) {
-        const auto found = here.find(path);
-        return found == here.end() ? std::nullopt : std::optional<Here>(found->second);
+    const auto hereOf = [this, here](const std::string& path) {
+        if (here == nullptr) {
+            return find(path);
+        }
+        const auto found = here->find(path);
+        return found == here->end() ? std::nullopt : std::optional<Here>(found->second);
     };
-    {
+    if (all) {
         std::lock_guard<std::mutex> lock(mutex_);
         conflicts_.clear();   // found again
     }
 
-    std::vector<std::string> changed;
-    std::vector<std::string> missing;
-    std::vector<std::string> fresh;
     // What the host doesn't list may still be there (git ignores it now). Only what is gone is deleted here.
     std::vector<std::string> unlisted;
-    for (const auto& [path, entry] : entries_) {
-        if (there.count(path) == 0) {
-            unlisted.push_back(path);
+    if (all) {
+        for (const auto& [path, entry] : entries_) {
+            if (there.count(path) == 0) {
+                unlisted.push_back(path);
+            }
+        }
+    } else {
+        for (const Listed& file : files) {
+            if (entries_.count(file.path) != 0 && there.count(file.path) == 0 && old.count(file.path) == 0) {
+                unlisted.push_back(file.path);
+            }
         }
     }
     std::vector<std::string> kept;
@@ -471,6 +528,9 @@ HostCopy::Result HostCopy::sync(HostFolder& host, const Allowed& allowed, const 
         const auto entry = entries_.find(path);
         const bool known = entry != entries_.end();
         const Is is = compare(path, mine);
+        if (file.error.empty()) {
+            dropConflict(path);   // it is found again, when it still is one
+        }
         if (!file.error.empty()) {
             if (known && file.error == Fetched::kGone) {
                 gone.push_back(path);
@@ -489,6 +549,13 @@ HostCopy::Result HostCopy::sync(HostFolder& host, const Allowed& allowed, const 
             } else if (is == Is::Missing) {
                 missing.push_back(path);
             }
+        } else if (is != Is::Changed && busy_.count(lower(path)) != 0) {
+            Listed later;
+            later.kind = file.executable ? Listed::Kind::Program : Listed::Kind::File;
+            later.size = file.size;
+            later.stamp = file.stamp;
+            later.path = path;
+            result.postponed.push_back(later);
         } else if (is != Is::Changed) {
             writeHere(path, file, text, mine, result);   // deleted here but changed there: it comes back
         } else if (mine->size == text.size() && Sha256::of(readFile(local(path))) == file.sum) {
@@ -499,7 +566,7 @@ HostCopy::Result HostCopy::sync(HostFolder& host, const Allowed& allowed, const 
     };
     if (!unlisted.empty() &&
         !host.read(unlisted, limits_.fileBytes, [&](const Fetched& file, std::string& text) { arrived(unlisted[file.at], file, text); }, result.error)) {
-        return result;
+        return false;
     }
     note(result.notes, kept, "These can't be read on the host any more, and stay as they are");
     for (const std::string& path : gone) {
@@ -508,11 +575,34 @@ HostCopy::Result HostCopy::sync(HostFolder& host, const Allowed& allowed, const 
             Fetched file;
             file.error = Fetched::kGone;
             addConflict(path, file, {}, result);
+        } else if (busy_.count(lower(path)) != 0) {
+            Listed later;
+            later.kind = Listed::Kind::Gone;
+            later.stamp = entries_[path].stamp;
+            later.path = path;
+            result.postponed.push_back(later);
         } else {
             removeHere(path, result);   // before the others: a folder of that name may follow
         }
     }
 
+    if (!all) {
+        // Beside a name that Windows can't tell from it. The whole list shows that by itself.
+        std::map<std::string, std::string> names;
+        for (const auto& [path, entry] : entries_) {
+            names.emplace(lower(path), path);
+        }
+        std::vector<std::string> beside;
+        for (auto it = there.begin(); it != there.end();) {
+            const auto other = names.find(lower(it->first));
+            const bool out = other != names.end() && other->second != it->first && entries_.count(it->first) == 0;
+            if (out) {
+                beside.push_back(shown(it->first) + " / " + shown(other->second));
+            }
+            it = out ? there.erase(it) : std::next(it);
+        }
+        note(result.notes, beside, "Windows can't tell two names apart, so the first stays on the host");
+    }
     std::vector<std::string> wanted;
     for (const auto& [path, file] : there) {
         const auto entry = entries_.find(path);
@@ -528,7 +618,7 @@ HostCopy::Result HostCopy::sync(HostFolder& host, const Allowed& allowed, const 
         }
     }
     if (!wanted.empty()) {
-        const bool all = host.read(wanted, limits_.fileBytes, [&](const Fetched& file, std::string& text) {
+        const bool came = host.read(wanted, limits_.fileBytes, [&](const Fetched& file, std::string& text) {
             arrived(wanted[file.at], file, text);
             if (progress) {
                 progress(file.at + 1, wanted.size());
@@ -537,17 +627,11 @@ HostCopy::Result HostCopy::sync(HostFolder& host, const Allowed& allowed, const 
                 host.cancel();
             }
         }, result.error);
-        if (!all) {
-            return result;
+        if (!came) {
+            return false;
         }
     }
-    for (const auto& [path, file] : here) {
-        if (entries_.count(path) == 0 && there.count(path) == 0 && !conflict(path) && find(path)) {
-            fresh.push_back(path);
-        }
-    }
-    send(host, changed, std::move(missing), fresh, allowed, cancel, result);
-    return result;
+    return true;
 }
 
 std::set<std::string> HostCopy::filesOf(const std::vector<std::string>& among) const {
@@ -845,6 +929,11 @@ std::optional<HostCopy::Conflict> HostCopy::conflict(const std::string& path) co
     std::lock_guard<std::mutex> lock(mutex_);
     const auto found = conflicts_.find(path);
     return found == conflicts_.end() ? std::nullopt : std::optional<Conflict>(found->second);
+}
+
+void HostCopy::dropConflict(const std::string& path) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    conflicts_.erase(path);
 }
 
 bool HostCopy::keepMine(const std::string& path, const std::string& sum) {

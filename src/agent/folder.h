@@ -15,6 +15,9 @@
 
 namespace agent {
 
+// Why the user's folder can't be worked in, for the user; empty: it can. real: where the path leads.
+std::string openProblem(const std::string& path, std::string& real);
+
 // "folder" {path}: a folder the user opened, until "kill". "opened" {}, or "end" {error, real}; real: where a path with links in it leads.
 // Then one request after the other, each with its answer "result" {ok} or {error}:
 //   "list" {}                               "data", remote::Listed after remote::Listed, then "result" {git, note}

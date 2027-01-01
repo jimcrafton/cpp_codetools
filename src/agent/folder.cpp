@@ -41,6 +41,22 @@ std::string fieldsOf(mcp::ResultBuilder& builder) {
 
 } // namespace
 
+std::string openProblem(const std::string& path, std::string& real) {
+    if (path.empty() || path[0] != '/' || (real = realPath(path)).empty()) {
+        return why("the folder can't be opened");
+    }
+    if (const std::string refusal = remote::folderRefusal(real, home()); !refusal.empty()) {
+        return real + " can't be opened: " + refusal;
+    }
+    if (real != path) {
+        return "the folder is really " + real;   // the user said yes to another name
+    }
+    if (Folder folder; !folder.openExisting(path)) {
+        return why("the folder can't be opened");
+    }
+    return {};
+}
+
 FolderJob::FolderJob(remote::Link& link, const remote::Message& request, const build::Environment& env)
     : Job(link, request.channel), path_(request.text("path")), env_(env), folder_(path_) {
     worker_ = std::thread(&FolderJob::run, this);
@@ -195,17 +211,8 @@ bool FolderJob::serve(const Request& request) {
 }
 
 void FolderJob::run() {
-    std::string error;
     std::string real;
-    if (path_.empty() || path_[0] != '/' || (real = realPath(path_)).empty()) {
-        error = why("the folder can't be opened");
-    } else if (const std::string refusal = remote::folderRefusal(real, home()); !refusal.empty()) {
-        error = real + " can't be opened: " + refusal;
-    } else if (real != path_) {
-        error = "the folder is really " + real;   // the user said yes to another name
-    } else if (Folder folder; !folder.openExisting(path_)) {
-        error = why("the folder can't be opened");
-    }
+    std::string error = openProblem(path_, real);
     if (error.empty()) {
         link_.send(channel_, "opened");
         Request request;

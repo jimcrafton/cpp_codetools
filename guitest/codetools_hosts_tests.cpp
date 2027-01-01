@@ -341,9 +341,19 @@ TEST_F(HostsGui, AFolderOnTheHostIsOpenedSavedAndMerged) {
     app.click("cppEditorText");
     app.key(VK_HOME, true);
 
-    // Changed on both sides.
-    there("echo theirs > tiny/notes.txt");
+    // Changed on both sides: the unsaved edits stay, and saving them asks.
     app.type(L"two ");
+    there("echo theirs > tiny/notes.txt");
+    const auto tab = [&]() {
+        std::string text;
+        for (const guitest::DrawnItem& item : app.items("documentTabs")) {
+            text += item.kind == "tab" ? item.text + "\n" : "";
+        }
+        return text;
+    };
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return tab().find("changed on Here too") != std::string::npos; })) << tab() << app.textOf("outputText");
+    EXPECT_EQ(app.messageBoxText(), "");
+    EXPECT_EQ(app.textOf("cppEditorText"), "two one alpha\n");
     app.key('S', true);
     ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("mergeText").visible && app.property("mergeText", "text").find("Conflict 1 of 1") != std::string::npos; }))
         << app.property("statusMessage", "text");
@@ -400,6 +410,70 @@ TEST_F(HostsGui, AFolderOnTheHostIsOpenedSavedAndMerged) {
     choose(second, "Connect to Host...", L"Here");
     EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return there("cat tiny/made.txt") == "while closed\n"; })) << second.textOf("outputText");
     EXPECT_EQ(second.messageBoxText(), "") << "the folder knows the host";
+}
+
+// RH-6c: "git checkout in a terminal there updates explorer and tabs; edits made without a connection arrive after it" (that one is in the test above).
+TEST_F(HostsGui, ACheckoutOnTheHostUpdatesTheExplorerAndTheTabs) {
+    if (!wslssh::hasWsl()) {
+        GTEST_SKIP() << "no WSL";
+    }
+    const auto there = [&](const std::string& script) { return wslssh::outputOf("wsl.exe -e sh -c \"cd " + home_ + "/tiny && " + script + "\""); };
+    const std::string git = "git -c user.name=t -c user.email=t@t ";
+    wslssh::outputOf("wsl.exe -e sh -c \"mkdir -p " + home_ + "/tiny\"");
+    there("git init -q -b main . && echo one > notes.txt && echo old > old.txt && git add -A && " + git + "commit -qm one && git switch -qc other && git rm -q old.txt && echo two > notes.txt "
+          "&& echo new > new.txt && git add -A && " + git + "commit -qm two && git switch -q main");
+    const std::vector<std::string> all = arguments("Here = wsl");
+    std::ofstream(root_ / "settings.json5") << "{ remote: { hosts: \"Here = wsl\" }, explorer: { defaultView: \"Files\" } }\n";
+    guitest::App app(CODETOOLS_EXE, all);
+    const auto pick = [&](const std::wstring& text) {
+        ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.find("quickPickText").visible; }));
+        ::Sleep(300);   // the one before is gone
+        app.type(text);
+        app.pressKey(VK_RETURN);
+    };
+    const auto rows = [&]() {
+        std::string text;
+        for (const std::string& row : app.tree("explorerTree").rowTexts()) {
+            text += row.substr(0, row.find("   ")) + "\n";
+        }
+        return text;
+    };
+    app.chooseMenuItem("menuBar", "File", "Open Folder on Host...");
+    pick(L"Here");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(questioned(app));
+    app.pressKey('Y');
+    pick(L"tiny");
+    ASSERT_FALSE(HasFatalFailure());
+    ::Sleep(500);
+    pick(L"Open tiny");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.messageBoxText().find("saves into the folder on the host") != std::string::npos; })) << app.messageBoxText();
+    app.pressKey('Y');
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return rows().find("old.txt") != std::string::npos; })) << rows() << app.textOf("outputText");
+    app.doubleClickRow("explorerTree", "notes.txt");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == "one\n"; })) << app.textOf("cppEditorText");
+
+    there("git switch -q other");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("cppEditorText") == "two\n"; })) << app.textOf("cppEditorText") << app.textOf("outputText");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return rows().find("new.txt") != std::string::npos && rows().find("old.txt") == std::string::npos; })) << rows();
+    EXPECT_EQ(there("git status --porcelain"), "") << "nothing came back";
+    EXPECT_EQ(app.property("statusFolder", "text"), "\"tiny [Here]\"");
+
+    // Unsaved edits are left alone, and closed without saving they make room for the host's.
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    app.type(L"x");
+    there("git switch -q main");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return rows().find("old.txt") != std::string::npos; })) << rows();
+    EXPECT_EQ(app.textOf("cppEditorText"), "xtwo\n");
+    app.pressKey('W', true);   // a menu item waits for the box to go
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.messageBoxText().find("Save the changes to this file?") != std::string::npos; })) << app.messageBoxText();
+    app.pressKey('N');
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.messageBoxText().empty(); })) << app.messageBoxText();
+    app.doubleClickRow("explorerTree", "notes.txt");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("cppEditorText") == "one\n"; })) << app.textOf("cppEditorText") << app.textOf("outputText");
+    EXPECT_EQ(there("git status --porcelain"), "");
 }
 
 // RH-5: Linux code has no false errors while it is built on the host, and is this computer's again after that.

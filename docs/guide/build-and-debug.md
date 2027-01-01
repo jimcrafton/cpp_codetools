@@ -114,7 +114,9 @@ codetools asks whether it may save into that folder. It then works on a copy on 
   Send** writes the result to both. **Tools > Merge Changes on Host...** goes back to those you left. A file that isn't text is a question.
 - **Without a connection** you can go on. The status bar says how many changes wait, and a tab's title says *not sent yet*. They are sent when you
   connect again (**Tools > Connect to Host...**); opening the folder from Open Recent doesn't connect by itself.
-- Changes made on the host come here when you connect, or when you open the folder again with Open Folder on Host.
+- **Changes made on the host** (a `git checkout` in a terminal there, a generator) come here by themselves while you are connected, and the open tabs show
+  them. A file with unsaved edits stays as it is, and its tab says *changed on Dev box too*: save it to merge both, or close it without saving to get the host's.
+  After a lost connection everything is compared once you connect again. codetools doesn't connect again by itself.
 - Deleting more than 20 files at once, or all there are, is asked about before they are deleted there.
 - **What stays on the host:** what git ignores, `.git`, links, submodules, files over 10 MB, and names Windows can't have. Output lists them. New files here
   that git ignores there, and build folders, aren't sent. Above 50,000 files or 1 GB it asks first.

@@ -34,6 +34,10 @@ compile commands. If it stays, Output says why after "remote:". Building again p
 **My change isn't on the host.** The status bar says what waits. Without a connection, use Tools > Connect to Host...; if it says *changed on both sides*,
 use Tools > Merge Changes on Host.... Output lists files that aren't sent, such as those git ignores there.
 
+**A change on the host doesn't show up here.** Output says so when the host can't tell codetools of changes: they then come within several seconds
+instead of at once. That is so on network drives, on Windows' own drives in WSL (`/mnt/c`), and when Linux has no more file watches
+(`fs.inotify.max_user_watches`). A file that a program keeps open for writing comes once it is closed. What git ignores there never comes.
+
 **My program crashed on the host.** Start it with F5 to stop at the crash, or open what it left: **Debug > Open Core Dump on Host...**. When there is none,
 turn on **Options > Remote Hosts > Keep core dumps** and run it again.
 

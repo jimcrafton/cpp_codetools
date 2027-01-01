@@ -46,7 +46,7 @@ bool safeInFolder(const std::string& path);
 
 // One file of such a folder in the list of them. The path is the host's: it may be no UTF-8, or no name for Windows.
 struct Listed {
-    enum class Kind : char { File = 'f', Program = 'x', Link = 'l', Module = 'm' };   // only the first two are ever copied
+    enum class Kind : char { File = 'f', Program = 'x', Link = 'l', Module = 'm', Gone = '-' };   // only the first two are ever copied; Gone: no longer listed, when changes are told
 
     Kind kind = Kind::File;
     std::size_t size = 0;
