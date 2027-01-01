@@ -268,6 +268,10 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
         ::CloseHandle(pi.hProcess);
         return false;
     }
+    if (options.fullSpeed) {
+        PROCESS_POWER_THROTTLING_STATE speed{PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0};
+        ::SetProcessInformation(pi.hProcess, ProcessPowerThrottling, &speed, sizeof(speed));   // an old Windows that can't doesn't slow it down either
+    }
     if (!options.suspended) {
         ::ResumeThread(pi.hThread);
     }

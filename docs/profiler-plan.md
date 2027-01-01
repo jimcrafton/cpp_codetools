@@ -452,6 +452,8 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 - **A build that would mislead** is refused with the reason, and with the preset that fits if there is one. In a bob folder too, where Debug > Profile itself asks nothing.
 - **The new tab** opens behind the one in front; its heat shows in the editors at once.
 - **A program without an end** is recorded until `profile_stop` or the limit, and goes on running; `debug.stop` ends it.
+- **Checked with programs of others** (2027-01-01; LULESH and "Ray Tracing in One Weekend", 24 s to 12 minutes): each function's share is within 0.013 percentage points of what `xperf` reads from the same file, work that was made more expensive is found where it was added, and the total is 1 to 2.5% above Windows' CPU time for the process. Recording costs about 1%, in short runs up to 7% (measured while other builds may have run).
+- **Full speed** (`ProcessOptions::fullSpeed`): with Windows' power throttling on, off or left to Windows, the same run took 11.4 to 13.0 s, 5.7 s or 8.4 to 8.9 s of CPU time (three each, taking turns). A recorded program has it turned off. Other work on the computer, such as a build, still makes times differ, by half or more; shares move by a point or two. PF-5 has to compare shares, or several runs taking turns.
 - **Not built:** `profile_compare` (PF-5), `profile_attach` (no command for it in the IDE yet), `usage_report` (US-2).
 - On the two recordings a report has about 10 KB and takes 0.8 s with reading (Debug build), 0.02 s for the next question.
 

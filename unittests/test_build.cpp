@@ -420,6 +420,27 @@ TEST(BuildProcess, UsageCoversTheTreeWhileItRuns) {
     EXPECT_FALSE(process.usage().has_value());
 }
 
+TEST(BuildProcess, FullSpeedTurnsPowerThrottlingOff) {
+    for (const bool fullSpeed : {false, true}) {
+        Process process;
+        ProcessOptions options;
+        options.rawCommandLine = "cmd.exe /d /c \"exit 0\"";
+        options.suspended = true;   // it is there to be looked at
+        options.fullSpeed = fullSpeed;
+        std::string error;
+        ASSERT_TRUE(process.start(options, {}, {}, error)) << error;
+        const HANDLE handle = ::OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, process.pid());
+        ASSERT_NE(handle, nullptr);
+        PROCESS_POWER_THROTTLING_STATE state{PROCESS_POWER_THROTTLING_CURRENT_VERSION, 0, 0};
+        EXPECT_TRUE(::GetProcessInformation(handle, ProcessPowerThrottling, &state, sizeof(state))) << ::GetLastError();
+        ::CloseHandle(handle);
+        EXPECT_EQ((state.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED) != 0, fullSpeed);
+        EXPECT_EQ(state.StateMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0u);
+        process.kill();
+        process.wait();
+    }
+}
+
 TEST(BuildProcess, ASuspendedStartRunsWhenResumed) {
     Process process;
     ProcessOptions options;

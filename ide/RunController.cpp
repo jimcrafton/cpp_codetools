@@ -531,6 +531,7 @@ namespace codetools
         options.env = plan.env;
         options.lowPriority = false;
         options.suspended = suspended;
+        options.fullSpeed = suspended;   // recorded: Windows' power saving would make the times differ from one recording to the next
         options.maxLineBytes = kMaxLineBytes;
         options.oversizeLine = [](std::size_t bytes) {
             OutputController::appendProgram("(a line of " + std::to_string(bytes) + " bytes was left out)");

@@ -109,6 +109,9 @@ While a profile is open, the editors show it beside the code:
 - **Debug > Heat in Editors** turns it off and on.
 - **Rest the pointer on a function's name** in C++ code to see what it cost, such as "4.1% of the last profile, called mostly from paint".
 
+While it is recorded, a program runs at full speed: Windows otherwise slows down programs that have no window in front, and two recordings would be
+hard to compare. Other work on the computer, such as a build, still makes the times longer. A program that works in the background can be slower in everyday use than its profile says. The percentages hardly change.
+
 In optimized code a single line is approximate: the compiler mixes neighbouring lines. The sum of a loop is safer.
 
 **Debug > Open Profile...** lists the profiles kept for the folder. A `.ctprofile` also opens from the explorer or with File > Open File.
