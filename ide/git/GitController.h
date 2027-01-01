@@ -10,6 +10,7 @@
 #include <newui/controllers.h>
 #include <newui/delegate.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -25,6 +26,11 @@ namespace newui
     class StatusPane;
 }
 
+namespace remote
+{
+    class Agent;
+}
+
 namespace CodeToolsVsix
 {
     struct ExplorerFileStates;
@@ -35,6 +41,7 @@ namespace codetools
     class ExplorerController;
     class Askpass;
     class GitModel;
+    class HostFolderController;
     class WorkspaceController;
 
     // What the user asked git to do: commands that run one after the other until one fails.
@@ -51,7 +58,8 @@ namespace codetools
     };
 
     // Runs git for the open folder: finds it, follows the repository's state in the background (GitModel), the branch in the
-    // status bar and the explorer's letters, and runs the user's git commands with Output saying what they were.
+    // status bar and the explorer's letters, and runs the user's git commands with Output saying what they were. For the copy of a
+    // folder on a host, git runs there (docs/remote-host-plan.md, RH-6e), while there is a connection.
     // docs/feature-roadmap.md 35; what may run, docs/ide-mcp-security.md §7. Base: newui::Controller. Owner: the root view.
     class GitController : public newui::Controller
     {
@@ -64,7 +72,9 @@ namespace codetools
         GitController();
         ~GitController() override;
 
-        void bind(IdeContext& context, ExplorerController& explorer, WorkspaceController& workspace);
+        void bind(IdeContext& context, ExplorerController& explorer, WorkspaceController& workspace, HostFolderController& hostFolder);
+        // The open folder, once hostFolder knows it. Empty: none.
+        void setFolder(const std::string& folder);
         // Starts looking at the window's focus (needs the run loop).
         void start();
         // Ends the git processes that run, and waits for them.
@@ -73,6 +83,9 @@ namespace codetools
         GitModel& model() const { return *model_; }
         // Null without a repository to ask. A worker may keep it: its calls fail once the folder is closed.
         const std::shared_ptr<git::Client>& client() const { return client_; }
+
+        // The host git runs on for the open folder; empty: this computer.
+        std::string hostName() const;
 
         // The status again, soon; many calls make one.
         void refresh();
@@ -119,9 +132,14 @@ namespace codetools
         void beforeDestruction() override;
 
     private:
-        void setFolder(const std::string& folder);
+        void setHostFolder(const std::string& folder);
+        void hostChanged();
         void opened(const git::Found& found);
+        void use(std::shared_ptr<git::Client> client);
         void watch(const git::Repository& repository);
+        void run(GitAction action, std::function<void(bool ok, const std::string& message)> done);   // act(), when nothing keeps it from it
+        // current: its folder is still open.
+        void acted(const GitAction& action, bool current, bool ok, const std::string& message, const std::function<void(bool ok, const std::string& message)>& done);
         void readStatus();
         struct StatusRead
         {
@@ -149,6 +167,11 @@ namespace codetools
         newui::StatusPane* pane_ = nullptr;       // in the window's tree
         std::filesystem::path git_;
         bool gitLooked_ = false;
+        HostFolderController* hostFolder_ = nullptr;
+        std::string folder_;
+        bool there_ = false;                      // folder_ is the copy of a host's
+        std::shared_ptr<remote::Agent> agent_;    // git there runs through it; null: not connected
+        std::shared_ptr<std::atomic<bool>> actStopped_;   // the action's: it doesn't wait for the saves any more
         std::shared_ptr<git::Client> client_;
         std::uint64_t repository_ = 0;            // counts the folders opened: answers for another are dropped
         std::unique_ptr<newui::FileWatcher> watcher_;

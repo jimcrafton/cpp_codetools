@@ -37,6 +37,16 @@ std::filesystem::path findOnPath(const std::string& exe, const Environment& env)
 
 using LineHandler = std::function<void(const std::string& line)>;   // UTF-8, no line end; worker thread
 
+#ifndef _WIN32
+struct TerminalCells {
+    std::size_t columns = 80;
+    std::size_t rows = 24;
+};
+// A pseudo-terminal: what is written to `slave` is read from `master`, and the other way round. Neither is inherited.
+bool openTerminal(TerminalCells size, int& master, int& slave, std::string& name, std::string& error);
+bool resizeTerminal(int master, TerminalCells size);
+#endif
+
 struct ProcessOptions {
     std::vector<std::string> args;   // args[0] is the program (a full path, or found on PATH by CreateProcess)
     std::string rawCommandLine;      // used as is instead of args when set (cmd.exe's own quoting)
@@ -50,6 +60,9 @@ struct ProcessOptions {
     LineHandler errorLines;          // set: stderr gets its own pipe and lines (else it joins stdout)
     std::size_t maxLineBytes = 0;    // > 0: a longer line is dropped, not buffered, and reported to oversizeLine
     std::function<void(std::size_t bytes)> oversizeLine;   // worker thread
+#ifndef _WIN32
+    std::optional<TerminalCells> terminal;   // set: it runs in a terminal of its own, which is its input and all its output (rawOutput)
+#endif
 };
 
 // What a Process and everything it started use at one moment (Process::usage).
@@ -110,6 +123,10 @@ public:
     bool write(const std::string& data);
     // Ends the child's stdin (EOF).
     void closeInput();
+#ifndef _WIN32
+    // With ProcessOptions::terminal. False: it has ended.
+    bool resize(TerminalCells size);
+#endif
 
     static constexpr int kKilledExitCode = -1073741510;   // STATUS_CONTROL_C_EXIT, what a killed build reports
 

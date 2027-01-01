@@ -292,6 +292,27 @@ TEST(CompileFlagsFor, TheProjectsChosenDatabaseWinsForItsFilesAndFallsBackWhenIt
     EXPECT_TRUE(contains(compileFlagsFor(source.string()).args, "-DFOUND"));
 }
 
+TEST(CompileFlagsFor, AHostsDatabaseReadsCAsCAndHeadersAsTheirNeighbours) {
+    Tree tree;
+    const fs::path cpp = tree.write("proj/app/a.cpp", "int a;\n");
+    const fs::path c = tree.write("proj/lib/b.c", "int b;\n");
+    const auto entry = [&](const fs::path& file, const std::string& define) {
+        return "{\"directory\": " + json(tree.root / "proj") + ", \"file\": " + json(file) + ", \"arguments\": [\"" + (define == "C" ? "clang" : "clang++") + "\", \"-D" + define + "\", " + json(file) + "]}";
+    };
+    tree.write("host/compile_commands.json", "[" + entry(cpp, "CPP") + "," + entry(c, "C") + "]\n");
+    setProjectCompileDatabase((tree.root / "proj").string(), (tree.root / "host").string(), true);
+    const auto flagsOf = [&](const char* file) { return compileFlagsFor((tree.root / "proj" / file).string()); };
+    EXPECT_TRUE(flagsOf("app/a.cpp").forHost);
+    EXPECT_EQ(flagsOf("app/a.cpp").args.back(), "-xc++");
+    EXPECT_EQ(flagsOf("app/a.h").args.back(), "-xc++");
+    EXPECT_EQ(flagsOf("lib/b.c").args.back(), "-xc");
+    EXPECT_EQ(flagsOf("lib/b.h").args.back(), "-xc");
+    EXPECT_TRUE(contains(flagsOf("lib/new.cpp").args, "-DCPP")) << "a C file's flags are no use to it";
+    setProjectCompileDatabase((tree.root / "proj").string(), (tree.root / "host").string());
+    EXPECT_FALSE(flagsOf("app/a.cpp").forHost);
+    setProjectCompileDatabase("", "");
+}
+
 TEST(CompileFlagsFor, ADatabaseKeptFromTheLastLookupIsReadAgainWhenItsFileChanges) {
     Tree tree;
     const fs::path source = tree.write("proj/src/a.cpp", "int a;\n");

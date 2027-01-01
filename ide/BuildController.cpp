@@ -287,7 +287,7 @@ namespace codetools
         const auto idle = [this]() { return !session_.status().running; };
         // On the host only the user starts one: it runs what the project's files say.
         const auto userOnlyOnHost = [this](Command command) {
-            command.usesHost = [this]() { return onHost(); };
+            command.usesHost = [this]() { return buildsThere(); };
             return command;
         };
         const auto start = [this](build::Action action) {
@@ -386,6 +386,10 @@ namespace codetools
 
     std::vector<std::string> BuildController::hostRows() const
     {
+        if (!livesOn_.empty())
+        {
+            return { livesOn_ };   // no choice
+        }
         std::vector<std::string> rows{ "This computer" };
         const std::shared_ptr<build::Backend> backend = session_.backend();
         if (backend != nullptr && !backend->host().empty())
@@ -402,7 +406,7 @@ namespace codetools
     void BuildController::offerHost(const std::string& name)
     {
         offeredHost_ = name;
-        hostGone_ = onHost();
+        hostGone_ = onHost() || waitsForHost_;
         if (hostGone_ && !session_.status().running)
         {
             leaveHost();
@@ -415,9 +419,43 @@ namespace codetools
         return backend != nullptr && !backend->host().empty();
     }
 
+    bool BuildController::buildsThere() const
+    {
+        const std::shared_ptr<build::Backend> backend = session_.backend();
+        return onHost() || (!livesOn_.empty() && backend == nullptr);
+    }
+
+    std::string BuildController::hostName() const
+    {
+        return onHost() ? session_.backend()->host() : livesOn_;
+    }
+
+    std::string BuildController::waitsForHost() const
+    {
+        return waitsForHost_ ? "This folder is built on " + livesOn_ + ": connect first (Tools > Connect to Host...)" : std::string();
+    }
+
+    void BuildController::readFolder(const std::filesystem::path& folder)
+    {
+        session_.setFolder(folder);
+        waitsForHost_ = false;
+        const std::shared_ptr<build::Backend> found = session_.backend();
+        if (livesOn_.empty() || found == nullptr || found->kind() != build::CMakeBackend::kKind)
+        {
+            return;
+        }
+        std::shared_ptr<build::Backend> there;
+        if (!offeredHost_.empty())
+        {
+            onMakeHostBackend.syncCallFirst(*this, there);
+        }
+        session_.setFolder(folder, there);
+        waitsForHost_ = there == nullptr;
+    }
+
     bool BuildController::buildOnHost(bool host)
     {
-        if (session_.status().running || host == onHost())
+        if (session_.status().running || host == onHost() || !livesOn_.empty())
         {
             return host == onHost();
         }
@@ -453,9 +491,12 @@ namespace codetools
     {
         hostGone_ = false;
         session_.setFolder(session_.folder(), nullptr);
-        session_.setFolder(session_.folder());   // finds this computer's again
-        session_.select(localPreset_);
-        OutputController::append("build: builds run on this computer again");
+        readFolder(session_.folder());   // finds this computer's again, or the folder's host
+        session_.select(livesOn_.empty() ? localPreset_ : preferred_);
+        if (livesOn_.empty())
+        {
+            OutputController::append("build: builds run on this computer again");
+        }
         poll();
         context_->commands->invalidate();   // its presets may have the same names: poll() sees no change
     }
@@ -495,7 +536,7 @@ namespace codetools
         newui::Controller::beforeDestruction();
     }
 
-    void BuildController::setFolder(const std::string& folder)
+    void BuildController::setFolder(const std::string& folder, const std::string& livesOn)
     {
         const std::filesystem::path opened = folder.empty() ? std::filesystem::path() : std::filesystem::u8path(folder);
         if (opened != session_.folder())
@@ -507,9 +548,10 @@ namespace codetools
         if (onHost())
         {
             hostGone_ = false;
-            session_.setFolder(session_.folder(), nullptr);   // opening a folder never builds on a host
+            session_.setFolder(session_.folder(), nullptr);   // opening a folder on this computer never builds on a host
         }
-        session_.setFolder(opened);
+        livesOn_ = livesOn;
+        readFolder(opened);
         if (!preferred_.empty())
         {
             session_.select(preferred_);
@@ -524,7 +566,7 @@ namespace codetools
         {
             return false;
         }
-        (onHost() ? hostPreset_ : preferred_) = id;
+        (usesHostPreset() ? hostPreset_ : preferred_) = id;
         poll();
         return true;
     }
@@ -579,11 +621,23 @@ namespace codetools
         build::setBobToolOptions({path(Settings::kBobRoot), path(Settings::kBobQemu), path(Settings::kBobOvmf)});
         build::setWinstallerOption(path(Settings::kWinstaller));
         applyDirectories();
-        session_.setFolder(session_.folder());   // its project files (CMakePresets.json, ...) may have changed
-        if (const std::string& preset = onHost() ? hostPreset_ : preferred_; !preset.empty())
+        const bool wasThere = buildsThere();
+        readFolder(session_.folder());   // its project files (CMakePresets.json, ...) may have changed
+        if (const std::string& preset = usesHostPreset() ? hostPreset_ : preferred_; !preset.empty())
         {
             session_.select(preset);
         }
+        if (waitsForHost_)
+        {
+            error = waitsForHost();
+            return false;
+        }
+        if (buildsThere() && !wasThere)
+        {
+            error = "This folder is built on " + hostName() + " now: start it again";   // who asked may only build here
+            return false;
+        }
+        onStarting(*this);
         if (!session_.start(action, target, error))
         {
             return false;
@@ -680,6 +734,7 @@ namespace codetools
             cpptools::setProjectCompileDatabase(root.string(), database.string());
             onBuildTreeChanged(*this, database.u8string());
         }
+        showHostEditing();
 
         const build::Status status = session_.status();
         if (status.firstLine != shownRun_)
@@ -719,7 +774,7 @@ namespace codetools
             else if (text.empty())
             {
                 const std::shared_ptr<build::Backend> backend = session_.backend();
-                text = backend ? backend->problem() : std::string();
+                text = backend ? backend->problem() : waitsForHost();
             }
             statusLabel_->setText(text);
         }
@@ -787,6 +842,27 @@ namespace codetools
         {
             leaveHost();
         }
+    }
+
+    void BuildController::showHostEditing()
+    {
+        const std::shared_ptr<build::Backend> backend = session_.backend();
+        const build::HostEditing now = backend != nullptr ? backend->editing() : build::HostEditing{};
+        if (!now.note.empty() && now.note != hostEditing_.note)
+        {
+            OutputController::append("remote: " + now.note);
+        }
+        const bool changed = now.database != hostEditing_.database || (!now.database.empty() && now.revision != hostEditing_.revision);
+        hostEditing_ = now;
+        if (!changed)
+        {
+            return;
+        }
+        // The explorer keeps this computer's build tree: its programs are here.
+        const bool there = !now.database.empty();
+        cpptools::setProjectCompileDatabase(compileRoot_.string(), (there ? now.database : compileDatabase_).string(), there);
+        CodeToolsVsix::WorkspaceInfo::instance().compileDatabaseChanged();
+        onCompileCommandsChanged(*this);
     }
 
     void BuildController::watchBobProject()

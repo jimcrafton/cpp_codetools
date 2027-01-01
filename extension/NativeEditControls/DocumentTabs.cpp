@@ -691,6 +691,18 @@ namespace CodeToolsVsix
         return icons;
     }
 
+    void DocumentTabs::setTitleNotes(const std::map<std::wstring, std::string>& notes)
+    {
+        std::map<std::string, std::string> byKey;
+        for (const auto& [path, note] : notes) {
+            byKey[ExplorerFileStates::keyOf(wideToUtf8(path))] = note;
+        }
+        if (byKey != titleNotes_) {
+            titleNotes_ = std::move(byKey);
+            refreshTitles();
+        }
+    }
+
     void DocumentTabs::setFileStates(std::shared_ptr<const ExplorerFileStates> states)
     {
         fileStates_ = std::move(states);
@@ -722,7 +734,8 @@ namespace CodeToolsVsix
                 tab.state = DiskState::InSync;
             }
             tab.wasDirty = dirty;
-            tab.page->setTitle(titleFor(tab.path, dirty, tab.state));
+            const auto note = titleNotes_.empty() ? titleNotes_.end() : titleNotes_.find(ExplorerFileStates::keyOf(wideToUtf8(tab.path)));
+            tab.page->setTitle(titleFor(tab.path, dirty, tab.state) + (note != titleNotes_.end() ? " (" + note->second + ")" : ""));
             tab.page->setIcons(iconsFor(tab.path, tab.type));
         }
         bool hiddenChanged = false;

@@ -175,9 +175,9 @@ namespace codetools
             {
                 continue;
             }
-            if (build_.onHost())
+            if (build_.buildsThere())
             {
-                throw HostError("the user builds on the host " + build_.session().backend()->host() + " now, and only they may start that (Build toolbar); build_status and get_problems show its result");
+                throw HostError("the user builds on the host " + build_.hostName() + " now, and only they may start that (Build toolbar); build_status and get_problems show its result");
             }
             selectBuild(preset, {});
             std::string error;

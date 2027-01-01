@@ -14,6 +14,8 @@ struct CompileFlags {
     // and args are just defaultCompileArgs() (no include paths: <angle> and "project" includes of
     // the file won't be found).
     std::string origin;
+    // They are a host's (setProjectCompileDatabase): complete, and nothing of this computer's belongs with them.
+    bool forHost = false;
 
     bool fromProject() const { return !origin.empty(); }
 };
@@ -32,8 +34,9 @@ CompileFlags compileFlagsFor(const std::string& filePath);
 
 // The build folder whose compile_commands.json compileFlagsFor() uses first for files under sourceRoot (the IDE's
 // selected preset), before any it finds by looking. A file it has no entry for, or a missing database, falls back to
-// looking. An empty databaseDir clears it. Any thread.
-void setProjectCompileDatabase(const std::string& sourceRoot, const std::string& databaseDir);
+// looking. An empty databaseDir clears it. forHost: it is for code built on another system (remote/headers.h); a C file is
+// then read as C, and a header as its neighbours are. Any thread.
+void setProjectCompileDatabase(const std::string& sourceRoot, const std::string& databaseDir, bool forHost = false);
 
 // Whether compileFlagsFor() keeps each compile_commands.json opened between calls (valid while the file's modification
 // time is unchanged) instead of opening it again for every file. On by default; the tests turn it off to compare the two. Any thread.

@@ -15,6 +15,8 @@ namespace codetools
         options.env = std::move(hooks.env);
         options.started = std::move(hooks.started);
         options.ended = std::move(hooks.ended);
+        options.startedThere = std::move(hooks.startedThere);
+        options.ask = std::move(hooks.ask);
         return options;
     }
 }

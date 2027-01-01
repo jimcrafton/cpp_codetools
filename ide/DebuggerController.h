@@ -47,6 +47,8 @@ namespace codetools
         dbg::Result startLaunch();   // launchChoice()
         // A failure is in the Output panel too. `target`: what was built for it, empty for a program that was picked.
         dbg::Result launch(const dbg::LaunchOptions& options, const std::string& target = {});
+        // A program on a host (options.host), with a debugger that runs there. Only for the user's F5.
+        dbg::Result launchOn(std::unique_ptr<dbg::IDebugSession> debugger, const dbg::LaunchOptions& options, const std::string& target);
         struct Launch
         {
             dbg::LaunchOptions options;
@@ -72,7 +74,7 @@ namespace codetools
         bool paused() const { return shownState_ == dbg::SessionState::Paused; }
         // Launched, and not yet past the loader's first stop.
         bool launching() const { return debug_.passingInitialBreak(); }
-        void resume() { debug_.resume(); }
+        void resume();
         void stop() { debug_.stop(); }
         // Ends the session and lets go of the panel's views, while they still exist (the window is closing).
         void shutdown();
@@ -88,12 +90,18 @@ namespace codetools
         std::function<void()> onAskClaudeWhy;
         // The program stopped (a breakpoint, a step, an exception), not its exit.
         newui::Delegate<DebuggerController, const scripting::DebugStop&> onStopped;
+        // resume() let it go on; a step doesn't say so.
+        newui::Delegate<DebuggerController> onContinued;
         static std::string stopReason(const dbg::StopInfo& stop);
 
     protected:
         void beforeDestruction() override;
 
     private:
+        void begun(const char* what, const dbg::Result& result);   // a launch, an attach or a dump
+        void sayWhyItEnded();   // when it wasn't the program's own end
+        void sayRefusal(const dbg::Result& result);   // of a step or Continue, in the status line
+        dbg::Result started(const dbg::Result& result, const dbg::LaunchOptions& options, const std::string& target);
         void refreshMarks();
         void askLaunch();   // Start Debugging...
         void applySettings();

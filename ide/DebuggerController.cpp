@@ -103,7 +103,7 @@ namespace codetools
         // A pause shows the selected frame's line (the stopped frame unless the user picked another).
         debug_.setChangedHandler([this](const DebugController::Report& report) {
             const bool idle = report.state == dbg::SessionState::Idle;
-            if (wasIdle_ && !idle)
+            if (wasIdle_ && !idle && !(launched_ && launched_->options.terminalShown))
             {
                 context_->docks->showPanel("debug");
             }
@@ -114,6 +114,10 @@ namespace codetools
                 if (!debug_.active())
                 {
                     launched_.reset();
+                }
+                if (report.state == dbg::SessionState::Exited)
+                {
+                    sayWhyItEnded();
                 }
                 context_->commands->invalidate();
             }
@@ -150,6 +154,10 @@ namespace codetools
         const auto notDebugging = [this]() { return !debug_.active(); };
         const auto debugging = [this]() { return debug_.active(); };
         const auto stopped = [this]() { return debug_.active() && paused(); };
+        // A dump refuses to run.
+        const auto step = [this](dbg::Result (DebugController::*how)()) {
+            return [this, how]() { sayRefusal((debug_.*how)()); };
+        };
         commands.add({"debug.start", [this]() { askLaunch(); }, notDebugging});
         commands.add(withIcon("Images/icons/toolbar/attach.svg", {"debug.attach", [this]() {
             DebugAttachDialog dialog;
@@ -157,20 +165,20 @@ namespace codetools
             if (dialog.showModal(context_->frame) == newui::DialogResult::Ok && dialog.choice())
             {
                 attachSymbols_ = dialog.choice()->symbolPath;
-                report("Attach", debug_.attach(dialog.choice()->pid, paths::SymbolPath::parse(attachSymbols_)));
+                begun("Attach", debug_.attach(dialog.choice()->pid, paths::SymbolPath::parse(attachSymbols_)));
             }
         }, notDebugging}));
         commands.add({"debug.openDump", [this]() {
             const std::filesystem::path dump = showOpenDialog(newui::win32::toHWND(context_->frame->frameHandle()));
             if (!dump.empty())
             {
-                report("Open dump", debug_.openDump(paths::CheckedPath::check(dump.wstring()), paths::SymbolPath::parse(attachSymbols_)));
+                begun("Open dump", debug_.openDump(paths::CheckedPath::check(dump.wstring()), paths::SymbolPath::parse(attachSymbols_)));
             }
         }, notDebugging});
         // debug.continue and debug.stop are RunController's: F5 also builds and starts, Shift+F5 also stops a run program.
-        commands.add(withIcon("Images/icons/toolbar/step-over.svg", mcpSafe({"debug.stepOver", [this]() { debug_.stepOver(); }, stopped, newui::vkF10})));
-        commands.add(withIcon("Images/icons/toolbar/step-into.svg", mcpSafe({"debug.stepInto", [this]() { debug_.stepInto(); }, stopped, newui::vkF11})));
-        commands.add(withIcon("Images/icons/toolbar/step-out.svg", mcpSafe({"debug.stepOut", [this]() { debug_.stepOut(); }, stopped, newui::vkF11, newui::kmShift})));
+        commands.add(withIcon("Images/icons/toolbar/step-over.svg", mcpSafe({"debug.stepOver", step(&DebugController::stepOver), stopped, newui::vkF10})));
+        commands.add(withIcon("Images/icons/toolbar/step-into.svg", mcpSafe({"debug.stepInto", step(&DebugController::stepInto), stopped, newui::vkF11})));
+        commands.add(withIcon("Images/icons/toolbar/step-out.svg", mcpSafe({"debug.stepOut", step(&DebugController::stepOut), stopped, newui::vkF11, newui::kmShift})));
         commands.add(withIcon("Images/icons/toolbar/debug-break.svg", mcpSafe({"debug.break", [this]() { debug_.pause(); }, [this]() { return debug_.active() && !paused(); }})));
         commands.add(mcpSafe({"debug.detach", [this]() { report("Detach", debug_.detach()); }, debugging}));
         commands.add(withIcon("Images/icons/toolbar/breakpoint.svg", mcpSafe({"debug.toggleBreakpoint", [this]() {
@@ -277,9 +285,58 @@ namespace codetools
 
     dbg::Result DebuggerController::launch(const dbg::LaunchOptions& options, const std::string& target)
     {
-        const dbg::Result result = debug_.start(options);
-        launched_ = result.ok ? std::optional<Launch>(Launch{options, target}) : std::nullopt;
-        report("Debug start", result);
+        return started(debug_.start(options), options, target);
+    }
+
+    void DebuggerController::resume()
+    {
+        const dbg::Result result = debug_.resume();
+        sayRefusal(result);
+        if (result.ok)
+        {
+            onContinued(*this);
+        }
+    }
+
+    void DebuggerController::begun(const char* what, const dbg::Result& result)
+    {
+        report(what, result);
+        shownState_ = result.ok ? dbg::SessionState::Launching : shownState_;   // one that fails at once has an end too
+    }
+
+    void DebuggerController::sayWhyItEnded()
+    {
+        const std::string error = debug_.session().snapshot().error;
+        if (!error.empty())
+        {
+            OutputController::append("debugger: " + error);
+            context_->status("The debugger ended: " + error.substr(0, error.find_first_of("\r\n")));
+        }
+    }
+
+    void DebuggerController::sayRefusal(const dbg::Result& result)
+    {
+        if (!result.ok)
+        {
+            context_->status("Not continued: " + result.error);
+        }
+    }
+
+    dbg::Result DebuggerController::launchOn(std::unique_ptr<dbg::IDebugSession> debugger, const dbg::LaunchOptions& options, const std::string& target)
+    {
+        const dbg::Result result = started(debug_.startOn(std::move(debugger), options), options, target);
+        if (const std::size_t held = debug_.breakpointsHeldBack(); result.ok && held > 0)
+        {
+            OutputController::append("debugger: " + std::to_string(held) + (held == 1 ? " breakpoint with a condition is" : " breakpoints with conditions are") +
+                                     " left out on " + options.host + ": its debugger's conditions can run commands there. Back on this computer you have " + (held == 1 ? "it" : "them") + " again.");
+        }
+        return result;
+    }
+
+    dbg::Result DebuggerController::started(const dbg::Result& result, const dbg::LaunchOptions& options, const std::string& target)
+    {
+        launched_ = result.ok && options.core.empty() ? std::optional<Launch>(Launch{options, target}) : std::nullopt;
+        begun("Debug start", result);
         return result;
     }
 

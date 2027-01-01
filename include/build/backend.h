@@ -51,6 +51,13 @@ struct BuildStep {
     std::function<bool(std::vector<std::string>& command, std::string& error)> ready;
 };
 
+// What the editors need while the project is built on a host (docs/remote-host-plan.md, RH-5).
+struct HostEditing {
+    std::filesystem::path database;   // the folder here with a compile_commands.json for them; empty: none yet
+    std::uint64_t revision = 0;       // changes with what is in it, or in the headers it names
+    std::string note;                 // for the user
+};
+
 // Thread-safe: the session calls it from the UI thread, the MCP pipe and its worker.
 class Backend {
 public:
@@ -82,7 +89,8 @@ public:
     virtual std::vector<TargetInfo> targets() const = 0;
     // The file a target builds, for Run and Debug ("" when unknown).
     virtual std::filesystem::path outputOf(const std::string& choice, const std::string& target) const = 0;
-    // Changes whenever choices() or targets() may have.
+    virtual HostEditing editing() const { return {}; }
+    // Changes whenever choices(), targets() or editing() may have.
     virtual std::uint64_t version() const = 0;
 
     // A run, on the session's worker thread, in this order. prepare: the environment the run's tools need (false, with

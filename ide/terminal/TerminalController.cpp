@@ -7,6 +7,7 @@
 #include "CommandMatch.h"
 #include "Shell.h"
 #include "TerminalPanel.h"
+#include "TerminalSource.h"
 #include "TerminalView.h"
 
 #include <CppEditor.h>
@@ -24,6 +25,7 @@
 #include <filesystem>
 #include <system_error>
 #include <thread>
+#include <utility>
 
 namespace codetools
 {
@@ -124,6 +126,14 @@ namespace codetools
                 context_->status("Claude's command: " + how);
                 return newui::SyncReturn::Handled;
             }
+            if (program_ != nullptr && &program_->model() == &model)
+            {
+                const std::string how = code == build::Process::kKilledExitCode ? "was stopped" : "exited with code " + std::to_string(code);
+                program_->setNotice("The program " + how + ". The next one runs here.");
+                context_->status("The program in the terminal " + how);
+                onProgramEnded(*this);
+                return newui::SyncReturn::Handled;
+            }
             context_->status(code == build::Process::kKilledExitCode ? std::string("terminal closed")
                                                                      : "the shell exited with code " + std::to_string(code));
             return newui::SyncReturn::Handled;
@@ -137,10 +147,14 @@ namespace codetools
             return;
         }
         context_->docks->showPanel("terminal");
-        if (&panel_->current() == claude_)
+        if (!isShell(panel_->current()) && !(&panel_->current() == program_ && program_->model().running()))
         {
             // The user wants a shell: another tab's, or a new one.
-            const std::size_t other = panel_->indexOf(claude_) == 0 ? 1 : 0;
+            std::size_t other = 0;
+            while (other < panel_->count() && !isShell(*panel_->view(other)))
+            {
+                ++other;
+            }
             if (other >= panel_->count())
             {
                 openTab(profiles().front());
@@ -197,6 +211,70 @@ namespace codetools
         }
     }
 
+    bool TerminalController::showProgram(const std::string& title, std::unique_ptr<TerminalSource> source, std::string& error)
+    {
+        if (panel_ == nullptr)
+        {
+            error = "the Terminal panel is gone";
+            return false;
+        }
+        inFront_.clear();
+        context_->docks->showPanel("terminal");
+        if (program_ == nullptr)
+        {
+            program_ = &panel_->add({"Program", TerminalProfile::Kind::Custom, ""});
+        }
+        const std::size_t index = panel_->indexOf(program_);
+        panel_->setHeading(index, title);
+        panel_->select(index);
+        program_->model().close();
+        program_->setNotice("");
+        program_->closeFind();
+        const bool started = program_->model().start(std::move(source), program_->fittingSize().value_or(TerminalSize()), error);
+        program_->takeFocus();
+        return started;
+    }
+
+    void TerminalController::programPaused(const std::string& id)
+    {
+        if (panel_ == nullptr || program_ == nullptr || !program_->model().running())
+        {
+            return;
+        }
+        const newui::DockLayout& layout = context_->docks->layout();
+        const newui::PanelInfo* ours = layout.find("terminal");
+        const newui::PanelInfo* other = layout.find(id);
+        // The panel's window remembers its focused view while an editor's window has the keyboard.
+        const newui::RootView* root = panel_->rootView();
+        const bool keyboard = userIsInTerminal() && &panel_->current() == program_ && root != nullptr && ::GetFocus() == newui::win32::toHWND(root->windowHandle());
+        if (ours != nullptr && other != nullptr && !ours->floating && !other->floating && ours->side == other->side && layout.selected(ours->side) == "terminal")
+        {
+            inFront_ = id;
+            hadKeyboard_ = keyboard;
+            context_->docks->showPanel(id);
+        }
+        if (keyboard)
+        {
+            focusEditor(context_->documents->tabs().activeEditor());
+        }
+    }
+
+    void TerminalController::programContinued()
+    {
+        const std::string id = std::exchange(inFront_, std::string());
+        const newui::PanelInfo* other = id.empty() ? nullptr : context_->docks->layout().find(id);
+        if (panel_ == nullptr || program_ == nullptr || other == nullptr || context_->docks->layout().selected(other->side) != id)
+        {
+            return;   // the user looks at something else now
+        }
+        context_->docks->showPanel("terminal");
+        panel_->select(panel_->indexOf(program_));
+        if (hadKeyboard_)
+        {
+            program_->takeFocus();
+        }
+    }
+
     void TerminalController::open(const TerminalProfile& profile)
     {
         if (panel_ != nullptr)
@@ -238,7 +316,13 @@ namespace codetools
         preparing_.erase(view);
         untouched_ = untouched_ == view ? nullptr : untouched_;
         claude_ = claude_ == view ? nullptr : claude_;
+        const bool ranProgram = program_ == view && view->model().running();
+        program_ = program_ == view ? nullptr : program_;
         panel_->remove(index);
+        if (ranProgram)
+        {
+            onProgramEnded(*this);
+        }
         panel_->current().takeFocus();   // the click on the strip took it from the terminal
     }
 
@@ -250,6 +334,7 @@ namespace codetools
         }
         preparing_.clear();
         claude_ = nullptr;
+        program_ = nullptr;
         while (panel_->count() > 1)
         {
             panel_->remove(panel_->count() - 1);
@@ -260,6 +345,7 @@ namespace codetools
         panel_->setHeading(0, "");
         panel_->setProfile(0, profiles().front());   // it may have been Claude's
         untouched_ = panel_->view(0);
+        onProgramEnded(*this);
     }
 
     void TerminalController::chooseProfile(const newui::Point& screen)
@@ -282,7 +368,7 @@ namespace codetools
 
     void TerminalController::startShell(TerminalView& view)
     {
-        if (view.model().running() || preparing_.count(&view) != 0 || &view == claude_)
+        if (view.model().running() || preparing_.count(&view) != 0 || !isShell(view))
         {
             return;
         }
@@ -391,14 +477,19 @@ namespace codetools
             return;
         }
         DocumentsController::highlight(*editor, link.line, link.line);
-        // The user goes on there: opening alone leaves the keyboard with the terminal.
+        focusEditor(editor);   // the user goes on there: opening alone leaves the keyboard with the terminal
+    }
+
+    bool TerminalController::focusEditor(CodeToolsVsix::NativeEditor* editor)
+    {
         const auto* text = dynamic_cast<CodeToolsVsix::CppEditor*>(editor);
         if (text != nullptr && text->textControl() != nullptr && text->textControl()->rootView() != nullptr)
         {
             newui::RootView* root = text->textControl()->rootView();
-            root->setFocusedSubView(text->textControl());
-            ::SetFocus(newui::win32::toHWND(root->windowHandle()));
+            root->takeKeyboard(text->textControl());
+            return true;
         }
+        return false;
     }
 
     void TerminalController::shutdown()

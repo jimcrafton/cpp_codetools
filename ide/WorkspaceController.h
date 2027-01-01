@@ -69,6 +69,10 @@ namespace codetools
         // The open folder, and the name of its work folder on a host (remote/work.h), made up the first time.
         std::filesystem::path folder() const { return workspace_ ? workspace_->folder() : std::filesystem::path(); }
         std::string hostWork();
+        // What the open folder is a copy of, and what another folder is.
+        const HostFolderState& hostFolder() const { return private_.hostFolder; }
+        void setHostFolder(const HostFolderState& state);
+        HostFolderState hostFolderOf(const std::filesystem::path& folder) const;
 
         static std::filesystem::path privateRoot(const std::filesystem::path& sessionFile);
 

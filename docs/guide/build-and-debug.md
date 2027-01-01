@@ -35,7 +35,7 @@ Building saves your files first. The Build panel shows progress and output.
 
 F5 and Ctrl+F5 build the target first. Arguments, environment variables and the working folder are set in **Debug > Launch Settings...**
 
-A program started with Ctrl+F5 has no keyboard input. If it needs some, run it in the Terminal panel.
+A program started with Ctrl+F5 on this computer has no keyboard input. If it needs some, run it in the Terminal panel.
 
 When the program stops, the Debug panel shows:
 
@@ -129,7 +129,7 @@ longer. Sources you hadn't committed when you profiled are copied to a `.sources
 after you edit them; they are deleted with the profile, so rename both. The profile itself has no source text. It holds the paths of your source files, so think of that before you pass one on. `latest.diagsession` is the raw recording of the last
 one; Visual Studio opens it.
 
-This needs Visual Studio with its C++ tools and profiling tools on this computer (tested with 2026).
+This needs Visual Studio with its C++ tools and profiling tools on this computer (tested with 2026). Programs on a host, and programs for Linux, can't be profiled.
 
 **Claude can do this too.** Ask it "why is this slow?". It builds and records a program of the open folder with the launch settings you gave it, then reads the
 hottest functions, files and loops, and the lines of a function with their source text. After a change it can record again and tell you what that brought.
@@ -166,10 +166,12 @@ List your machines in **Options > Remote Hosts**, separated by `;`: `Dev box = s
 
 | In the menus | What it does |
 |---|---|
+| File > Open Folder on Host... | Opens a folder that is on the host (below) |
 | Tools > Connect to Host... | Connects this folder. The first time it asks, and puts a small helper program into `~/.codetools/agent` there |
 | Tools > Push to Host | Saves your files and sends the project |
-| Debug > Run on Host | Builds the target here, sends the program, and runs it there. Its output is in Output's Program tab; Shift+F5 stops it |
+| Debug > Run on Host | Builds the target here, sends the program, and runs it there. It opens in the Terminal panel; Shift+F5 stops it |
 | Build > Build, with the host picked in the **Build Host** toolbar | Sends the project and builds it there (CMake) |
+| F5, Ctrl+F5, with the host picked in the Build Host toolbar | Builds there, and debugs or runs the program there |
 | Tools > Open Terminal on Host... | A shell there |
 
 **What is sent.** The files git knows, and new ones it doesn't ignore, to `~/.codetools/work/<project>-<id>/src`. Only what changed is sent, and a file you
@@ -178,11 +180,58 @@ delete here is deleted there. Without git, build folders and files that look lik
 **Files changed on the host** are never overwritten or deleted: the push stops before it changes anything, and Output lists them. Keep what you need of
 them, delete them there, and push again.
 
+**A folder that is on the host.** **File > Open Folder on Host...** lists the folders there; pick one, and pick **Open** in it. The first time,
+codetools asks whether it may save into that folder. It then works on a copy on this computer, and the title and status bar show `project [Dev box]`.
+
+- Every save goes to the host at once. So does every other change of the copy: Replace in Files, a rename, Claude's edits, new and deleted files.
+- **A file that was changed there too** is never overwritten: the merge editor opens, with the copy's text as *Mine* and the host's as *Host*. **Save and
+  Send** writes the result to both. **Tools > Merge Changes on Host...** goes back to those you left. A file that isn't text is a question.
+- **Without a connection** you can go on. The status bar says how many changes wait, and a tab's title says *not sent yet*. They are sent when you
+  connect again (**Tools > Connect to Host...**); opening the folder from Open Recent doesn't connect by itself.
+- **Changes made on the host** (a `git checkout` in a terminal there, a generator) come here by themselves while you are connected, and the open tabs show
+  them. A file with unsaved edits stays as it is, and its tab says *changed on Dev box too*: save it to merge both, or close it without saving to get the host's.
+  After a lost connection everything is compared once you connect again. codetools doesn't connect again by itself.
+- Deleting more than 20 files at once, or all there are, is asked about before they are deleted there.
+- **What stays on the host:** what git ignores, `.git`, links, submodules, files over 10 MB, and names Windows can't have. Output lists them. New files here
+  that git ignores there, and build folders, aren't sent. Above 50,000 files or 1 GB it asks first.
+- **Build, F5 and Ctrl+F5** work in that folder itself, for a CMake project. Nothing is pushed: what you changed goes there first, and a file that was changed
+  on both sides has to be merged before the build starts. There is no Build Host to pick, as this computer doesn't build it; without a connection,
+  Build says so. The build folder must be inside the project, and not behind a link that leads out of it. codetools puts a `.gitignore` into a build folder it makes, so that git and
+  the copy leave it out.
+- **Git** runs on the host, with the settings, hooks, sign-ins and SSH keys it has there, while you are connected. See [Git](git.md), "A folder on a host".
+- The copies are in `%LOCALAPPDATA%\codetools\hosts`; **Options > Remote Hosts > Copies of host folders** names another place.
+
 **Building on the host.** The Build Host toolbar shows while you are connected and the folder is a CMake project. Pick the host in it, and Configure,
 Build, Rebuild and Clean run there with the host's own CMake and compiler. Every build sends your changes first. Presets are those meant for the host
 (a `condition` on `${hostSystemName}`), and the build folder must be inside the project. Problems open your files here; one in a header of the host
-opens a read-only copy. Editors keep the flags of the preset you use on this computer. What is built there can't be started from codetools yet: use a
-terminal on the host. Disconnecting goes back to "This computer".
+opens a read-only copy. Disconnecting goes back to "This computer".
+
+**Editing Linux code.** While the host is picked, the C++ editors read your code as its compiler does: `<unistd.h>` is found, and `#ifdef __linux__`
+code isn't faded. This starts once the project has been configured there. The first time, codetools copies the host's headers to `.codetools\remote`
+in the background; Output says when it is done. Go to Definition opens those copies, read-only. The explorer keeps showing this computer's build.
+
+**F5 and Ctrl+F5 on the host.** With the host picked in the Build Host toolbar they build there and start the program there. A Linux program built
+here is sent and started there too, while you are connected. Breakpoints, stepping, the call stack, locals and watches work on your files here. The
+debugger is the host's own: `lldb-dap` 20 or later, else `gdb` 14 or later; install the package `lldb` or `gdb` there. To pick another, use
+**Options > Remote Hosts > Debuggers**: `Dev box = gdb; Ubuntu = /opt/llvm/bin/lldb-dap`.
+
+- **Launch Settings...** give the arguments, variables and working folder (one inside the project). A program with a window needs the host's
+  `DISPLAY` or `WAYLAND_DISPLAY` there, such as `DISPLAY=:0`.
+- The program runs in the **Terminal** panel's Program tab, where you type to it. Ctrl+C there ends it; under the debugger it stops it, as Break does.
+  Closing the tab ends the program. With **Options > Remote Hosts > Run programs in the Terminal panel** off, what it prints is in the Debug panel's
+  console (F5) or Output's Program tab (Ctrl+F5), and it gets no input.
+- Attach, Open Crash Dump... and Start Debugging... are for this computer. A program started by F5 there can't be detached.
+- bob programs run there, but without breakpoints until bobc writes debug information for Linux.
+- Only you can start something on the host. Claude and scripts can look at the stopped program and step it. With lldb, evaluating expressions and
+  conditional breakpoints need the full MCP policy, because lldb can run commands there; a breakpoint that already has a condition is left out.
+
+**A crash on the host.** **Debug > Open Core Dump on Host...** lists the core dumps there, the newest first: in the project's folder on the host, in the
+folders where Ubuntu and systemd put them, and for WSL those Windows keeps in `%TEMP%\wsl-crashes`. **Another File...** takes any path on the host. You see the line it crashed
+on, the call stack, variables and threads; nothing can run. The program is found from the dump: it must still be where it ran, and not be built again since.
+
+- Most systems keep no dumps unless asked. **Options > Remote Hosts > Keep core dumps** asks for them when you start a program with Ctrl+F5 there (WSL needs no
+  setting). They can be large, and stay on the host until you delete them. Under F5 the debugger stops at the crash itself.
+- A dump marked *compressed* (systemd's) must be unpacked first: choose it, and the status line has the command.
 
 **Run on Host** works for any 64-bit Linux program built here. A program for another CPU, or one that needs a newer glibc than the host has, is
 refused before it is sent. **Launch Settings...** has the arguments and variables, and a list of files and folders of the project to send along. They

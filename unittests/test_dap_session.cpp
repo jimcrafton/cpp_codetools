@@ -295,6 +295,41 @@ TEST(DapSession, OddValuesAreNoCrash) {
     EXPECT_EQ(session.waitForStop().stop.kind, StopKind::Break);
 }
 
+struct FakeTerminal : ProgramTerminal {
+    std::uint32_t run(const Program& program, const std::function<bool()>&, std::string& error) override {
+        ran.push_back(program.args.empty() ? "" : program.args.front());
+        error = "no room";
+        return pid;
+    }
+    std::string open(const std::function<bool()>&, std::string&) override { return {}; }
+    void ended(std::optional<int>) override { ++ends; }
+
+    std::uint32_t pid = 0;
+    std::vector<std::string> ran;
+    std::atomic<int> ends{0};
+};
+
+// The program is started in the terminal while it is launched, and at no other time.
+TEST(DapSession, OnlyALaunchStartsSomethingInTheTerminal) {
+    const char* const ask = R"({"type":"request","seq":4,"command":"runInTerminal","arguments":{"args":["there"]}})";
+    const auto terminal = std::make_shared<FakeTerminal>();
+    terminal->pid = 7;
+    DapSession::Options options = optionsFor(scripted([ask](const std::string& command, const std::string& head) -> std::vector<std::string> {
+        return command == "stackTrace" ? std::vector<std::string>{ask, head + "}"} : std::vector<std::string>{};
+    }));
+    options.terminal = terminal;
+    {
+        DapSession session(options);
+        ASSERT_TRUE(session.launch(anything()).ok);
+        EXPECT_EQ(session.waitForStop().state, SessionState::Paused);
+        std::vector<Variable> locals;
+        session.locals(locals);   // after the request, on the same thread
+        EXPECT_EQ(session.snapshot().state, SessionState::Paused);
+        EXPECT_TRUE(terminal->ran.empty()) << "it was launched already";
+    }
+    EXPECT_GE(terminal->ends, 1);
+}
+
 TEST(DapSession, TerminateDoesNotWaitForAnAnswer) {
     std::atomic<bool> asked{false};
     DapSession session(optionsFor(scripted([&asked](const std::string& command, const std::string&) -> std::vector<std::string> {

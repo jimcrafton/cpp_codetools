@@ -121,6 +121,10 @@ namespace codetools
         {
             collector_ = findCollector();
         }
+        if (build_->buildsThere())
+        {
+            return "programs built on " + build_->hostName() + " can't be profiled: only those that run on this computer can";
+        }
         if (collector_.empty())
         {
             return "profiling needs Visual Studio with its C++ tools and profiling tools on this computer: VSDiagnostics.exe was not found";
@@ -153,10 +157,6 @@ namespace codetools
         if (runs_->busy())
         {
             throw HostError("something runs, is debugged or is being built to start already");
-        }
-        if (build_->onHost())
-        {
-            throw HostError("the user builds on a host now, and its programs can't be profiled");
         }
         const build::BuildSession& session = build_->session();
         if (session.choices().empty() || (start.target.empty() && runs_->startsLaunchChoice()))
@@ -302,7 +302,7 @@ namespace codetools
     {
         const build::BuildSession& session = build_->session();
         const std::shared_ptr<build::CMakeBackend> cmake = session.cmakeBackend();
-        if (!built_ || !cmake || build_->onHost() || runs_->busy())
+        if (!built_ || !cmake || runs_->busy())
         {
             return true;   // nothing to offer, or RunController says why nothing starts
         }

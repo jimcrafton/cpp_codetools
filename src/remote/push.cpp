@@ -1,5 +1,6 @@
 #include "remote/push.h"
 
+#include "hostfiles.h"
 #include "remote/sha256.h"
 
 #include <git/client.h>
@@ -21,7 +22,6 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr std::size_t kMaxFiles = 200000;
-constexpr std::size_t kNamedInNote = 5;
 constexpr std::size_t kPiece = 256u * 1024u;
 constexpr int kPollMs = 100;
 
@@ -30,50 +30,9 @@ std::string lower(std::string text) {
     return text;
 }
 
-// "3 links are not sent: a, b, c"
-void note(std::vector<std::string>& notes, const std::vector<std::string>& names, const std::string& what) {
-    if (names.empty()) {
-        return;
-    }
-    std::string text = what + ": ";
-    for (std::size_t i = 0; i < names.size() && i < kNamedInNote; ++i) {
-        text += (i == 0 ? "" : ", ") + names[i];
-    }
-    if (names.size() > kNamedInNote) {
-        text += " and " + std::to_string(names.size() - kNamedInNote) + " more";
-    }
-    notes.push_back(text);
-}
-
 bool ourFolder(const std::string& path) {
     const std::string first = lower(path.substr(0, path.find('/')));
     return first == ".git" || first == ".codetools";
-}
-
-bool startsOrEnds(const std::string& name, std::initializer_list<const char*> starts, std::initializer_list<const char*> ends) {
-    for (const char* start : starts) {
-        if (name.rfind(start, 0) == 0) {
-            return true;
-        }
-    }
-    for (const char* end : ends) {
-        const std::string tail = end;
-        if (name.size() >= tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// Without git's ignore files: what is not the project's source, and what should not leave this computer.
-bool leftOutFolder(const std::string& name) {
-    const std::string n = lower(name);
-    return n[0] == '.' || n == "build" || n == "out" || n == "bin" || n == "obj" || n == "node_modules" || n == "__pycache__" || n == "debug" || n == "release" || n == "x64";
-}
-
-bool leftOutFile(const std::string& name) {
-    return startsOrEnds(lower(name), {".env", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials"},
-                        {".pem", ".pfx", ".p12", ".key", ".ppk", ".kdbx", ".obj", ".pdb", ".ilk", ".lib", ".exe", ".dll", ".o", ".a", ".so"});
 }
 
 // A folder CMake built in: this computer's cache would break the build on the host. Asked once per folder.

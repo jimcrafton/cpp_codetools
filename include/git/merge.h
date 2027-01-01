@@ -83,6 +83,9 @@ std::wstring markedText(const Merge& merge, std::size_t part, const std::wstring
 // As a file, "\n" between lines: a conflict nobody settled has its markers, with these labels.
 std::wstring mergedText(const Merge& merge, const std::vector<PartResult>& results, const std::wstring& mineLabel, const std::wstring& theirsLabel);
 
+// The three versions merged as git would leave the file: a conflict has its markers.
+std::wstring mergedText(const std::wstring& mine, const std::wstring& base, const std::wstring& theirs, const std::wstring& mineLabel, const std::wstring& theirsLabel);
+
 // Adds a line where it belongs: lines of a side stay in their order.
 void addPick(std::vector<MergePick>& picks, MergePick pick);
 // All lines of that side are in.

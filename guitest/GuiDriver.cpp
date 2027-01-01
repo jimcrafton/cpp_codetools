@@ -783,6 +783,27 @@ void App::bringToFront() {
     }
 }
 
+// Its class, place and program. Not its title, which may be private.
+static std::string describeWindow(HWND window) {
+    if (window == nullptr) {
+        return "none";
+    }
+    window = ::GetAncestor(window, GA_ROOT);
+    char name[100] = {};
+    ::GetClassNameA(window, name, static_cast<int>(std::size(name)));
+    RECT r{};
+    ::GetWindowRect(window, &r);
+    DWORD pid = 0;
+    ::GetWindowThreadProcessId(window, &pid);
+    char program[MAX_PATH] = {};
+    DWORD size = MAX_PATH;
+    if (HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        ::QueryFullProcessImageNameA(process, 0, program, &size);
+        ::CloseHandle(process);
+    }
+    return std::string(name) + " (" + std::to_string(r.left) + "," + std::to_string(r.top) + ")-(" + std::to_string(r.right) + "," + std::to_string(r.bottom) + ") of " + program;
+}
+
 void App::requireVisibleAt(POINT screen) {
     HWND hit = ::WindowFromPoint(screen);
     DWORD pid = 0;
@@ -790,7 +811,8 @@ void App::requireVisibleAt(POINT screen) {
         ::GetWindowThreadProcessId(hit, &pid);
     }
     if (pid != pid_) {
-        throw std::runtime_error("another window covers (" + std::to_string(screen.x) + "," + std::to_string(screen.y) + ")");
+        throw std::runtime_error("another window covers (" + std::to_string(screen.x) + "," + std::to_string(screen.y) + "): " + describeWindow(hit) + "; the app's window: " +
+                                 describeWindow(mainWindow()));
     }
 }
 

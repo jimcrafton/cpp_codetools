@@ -115,7 +115,191 @@ private:
     dbg::Snapshot snapshot_;
 };
 
+// Keeps its breakpoints as a debugger does, and stops at once.
+class ListSession : public FakeSession {
+public:
+    ListSession(bool& ended, bool runsCode) : FakeSession(ended), runsCode_(runsCode) {}
+
+    dbg::Result launch(const dbg::LaunchOptions& options) override {
+        launched = options;
+        now_.state = dbg::SessionState::Paused;
+        ++now_.stops;
+        ++now_.version;
+        return {};
+    }
+    void terminate() override {
+        now_.state = dbg::SessionState::Exited;
+        ++now_.version;
+    }
+    void setExceptionPolicy(const dbg::ExceptionPolicy& given) override { policy = given; }
+    using dbg::IDebugSession::addBreakpoint;
+    dbg::Result addBreakpoint(const dbg::BreakpointSpec& spec, std::uint32_t* id) override {
+        dbg::BreakpointInfo bp;
+        bp.id = ++last_;
+        bp.requested.file = spec.file;
+        bp.requested.line = spec.line;
+        bp.condition = spec.condition;
+        now_.breakpoints.push_back(bp);
+        ++now_.version;
+        if (id != nullptr) {
+            *id = bp.id;
+        }
+        return {};
+    }
+    dbg::Result removeBreakpoint(std::uint32_t id) override {
+        now_.breakpoints.erase(std::remove_if(now_.breakpoints.begin(), now_.breakpoints.end(), [id](const dbg::BreakpointInfo& bp) { return bp.id == id; }), now_.breakpoints.end());
+        ++now_.version;
+        return {};
+    }
+    dbg::Result setBreakpointEnabled(std::uint32_t id, bool enabled) override {
+        for (dbg::BreakpointInfo& bp : now_.breakpoints) {
+            bp.enabled = bp.id == id ? enabled : bp.enabled;
+        }
+        return {};
+    }
+    dbg::Snapshot snapshot() const override { return now_; }
+    dbg::EvalResult evaluate(const std::string&) override {
+        ++asked;
+        return {true, "int", "0", ""};
+    }
+    dbg::Result children(const std::string&, std::vector<dbg::Variable>&, std::size_t) override {
+        ++asked;
+        return {};
+    }
+    bool expressionsRunCode() const override { return runsCode_; }
+    // "1 2- 3?": 2 is off, 3 has a condition.
+    std::string lines() const {
+        std::string out;
+        for (const dbg::BreakpointInfo& bp : now_.breakpoints) {
+            out += (out.empty() ? "" : " ") + std::to_string(bp.requested.line) + (bp.enabled ? "" : "-") + (bp.condition.empty() ? "" : "?");
+        }
+        return out;
+    }
+
+    std::size_t asked = 0;
+    dbg::ExceptionPolicy policy;
+
+private:
+    bool runsCode_;
+    std::uint32_t last_ = 0;
+    dbg::Snapshot now_;
+};
+
 } // namespace
+
+// F5 on a host: another debugger takes over, and Windows' own comes back.
+TEST(SwitchSession, BreakpointsAndVersionsGoAlong) {
+    bool homeEnded = false;
+    bool otherEnded = false;
+    auto owned = std::make_unique<ListSession>(homeEnded, false);
+    ListSession& home = *owned;
+    dbg::SwitchSession session(std::move(owned));
+    dbg::ExceptionPolicy policy;
+    policy.breakOnCpp = true;
+    session.setExceptionPolicy(policy);
+    std::uint32_t id = 0;
+    ASSERT_TRUE(session.addBreakpoint("a.cpp", 1).ok);
+    ASSERT_TRUE(session.addBreakpoint("a.cpp", 2, &id).ok);
+    ASSERT_TRUE(session.setBreakpointEnabled(id, false).ok);
+    dbg::BreakpointSpec spec;
+    spec.file = "a.cpp";
+    spec.line = 3;
+    spec.condition = "system(\"rm x\") == 0";
+    ASSERT_TRUE(session.addBreakpoint(spec).ok);
+    EXPECT_EQ(home.lines(), "1 2- 3?");
+    ASSERT_TRUE(session.launch({}).ok);
+    dbg::Snapshot before = session.snapshot();
+
+    dbg::LaunchOptions options;
+    options.host = "Here";
+    options.exe = "/w/app";
+    EXPECT_FALSE(session.launchOn(std::make_unique<ListSession>(otherEnded, true), options).ok) << "something is debugged";
+    EXPECT_TRUE(otherEnded);
+    EXPECT_EQ(session.snapshot().state, dbg::SessionState::Paused);
+    session.terminate();
+    before = session.snapshot();
+
+    auto there = std::make_unique<ListSession>(otherEnded, true);
+    ListSession& other = *there;
+    otherEnded = false;
+    ASSERT_TRUE(session.launchOn(std::move(there), options).ok);
+    EXPECT_EQ(other.launched.host, "Here");
+    EXPECT_TRUE(other.policy.breakOnCpp);
+    EXPECT_EQ(other.lines(), "1 2-") << "a condition could run a command there, and Claude may have set it";
+    EXPECT_EQ(session.heldBack(), 1u);
+    EXPECT_TRUE(session.expressionsRunCode());
+    EXPECT_GT(session.snapshot().version, before.version);
+    EXPECT_GT(session.snapshot().stops, before.stops);
+    ASSERT_TRUE(session.addBreakpoint("b.cpp", 9).ok);
+    EXPECT_FALSE(session.launch({}).ok) << "it is debugged";
+
+    // What MCP's debug_launch does: this computer's debugger.
+    session.terminate();
+    before = session.snapshot();
+    EXPECT_FALSE(session.launch(options).ok) << "only launchOn() is for a host";
+    EXPECT_FALSE(otherEnded);
+    ASSERT_TRUE(session.launch({}).ok);
+    EXPECT_TRUE(otherEnded);
+    EXPECT_EQ(home.lines(), "1 2- 9 3?");
+    EXPECT_EQ(session.heldBack(), 0u);
+    EXPECT_FALSE(session.expressionsRunCode());
+    EXPECT_GT(session.snapshot().version, before.version);
+    EXPECT_GT(session.snapshot().stops, before.stops);
+}
+
+TEST(SwitchSession, TheControllerFollowsIt) {
+    bool ended = false;
+    DebugController c(std::make_unique<FakeSession>(ended));
+    DebugController::Report last;
+    c.setChangedHandler([&last](const DebugController::Report& r) { last = r; });
+    ASSERT_TRUE(c.toggleBreakpoint("there.cpp", 5).ok);
+    c.poll();
+    bool otherEnded = false;
+    dbg::LaunchOptions options;
+    options.host = "Here";
+    options.exe = "/w/bin/app";
+    auto there = std::make_unique<FakeSession>(otherEnded);
+    FakeSession& other = *there;
+    ASSERT_TRUE(c.startOn(std::move(there), options).ok);
+    EXPECT_EQ(other.launched.cwd.generic_string(), "/w/bin");
+    c.poll();   // past the first stop
+    c.poll();
+    EXPECT_EQ(last.state, dbg::SessionState::Paused);
+    EXPECT_EQ(last.current.line, 5u);
+    EXPECT_EQ(c.breakpointLines("there.cpp"), std::vector<std::uint32_t>{5});
+    c.stop();
+    ASSERT_TRUE(c.start("prog").ok);
+    EXPECT_TRUE(otherEnded);
+    c.poll();
+    c.poll();
+    EXPECT_EQ(last.current.line, 5u);
+}
+
+// lldb's expressions can call system(): below the full policy no tool gets one through.
+TEST(DebugService, ExpressionsThatRunCodeNeedTheFullPolicy) {
+    bool ended = false;
+    ListSession session(ended, true);
+    ASSERT_TRUE(session.launch({}).ok);
+    dbg::DebugService tools(session, mcp::PolicyLevel::Standard);
+    const auto worked = [&tools](const char* name, const char* args) { return mcp::jget(tools.callText(name, args).doc(), "ok").get_bool(false); };
+    const char* const calls[][2] = {{"debug_evaluate", "{expression: 'system(1)'}"}, {"debug_children", "{expression: 'system(1)'}"},
+                                    {"debug_set_breakpoint", "{file: 'a.cpp', line: 1, condition: 'system(1)'}"}};
+    for (const auto& [name, args] : calls) {
+        EXPECT_FALSE(worked(name, args)) << name;
+    }
+    EXPECT_EQ(session.asked, 0u);
+    EXPECT_EQ(session.lines(), "");
+    EXPECT_TRUE(worked("debug_locals", "{}"));
+    EXPECT_TRUE(worked("debug_set_breakpoint", "{file: 'a.cpp', line: 1}"));
+    tools.setPolicy(mcp::PolicyLevel::Full);
+    for (const auto& [name, args] : calls) {
+        EXPECT_TRUE(worked(name, args)) << name;
+    }
+    ListSession safe(ended, false);
+    ASSERT_TRUE(safe.launch({}).ok);
+    dbg::DebugService others(safe, mcp::PolicyLevel::Standard);
+    EXPECT_TRUE(mcp::jget(others.callText("debug_evaluate", "{expression: 'x'}").doc(), "ok").get_bool(false));
+}
 
 // RH-4: the panels' controller and the tools' service work over any debugger, and the same one.
 TEST(DebugController, WorksOverAnotherDebugger) {
@@ -141,6 +325,8 @@ TEST(DebugController, WorksOverAnotherDebugger) {
         EXPECT_NE(stepped.find("\"ok\":true"), std::string::npos) << stepped;
         c.poll();
         EXPECT_EQ(last.current.line, 6u) << "the panels follow the tools";
+        EXPECT_FALSE(c.attach(1).ok) << "something is debugged";
+        c.stop();
         EXPECT_EQ(c.attach(1).error, "not on this host");
         EXPECT_FALSE(ended);
     }

@@ -45,6 +45,7 @@
                 ]
               },
               { type: "MenuItem", text: "Open Folder...", shortcutText: "Ctrl+Alt+O" },
+              { type: "MenuItem", text: "Open Folder on Host..." },
               {
                 type: "MenuItem",
                 text: "Open Recent",
@@ -157,6 +158,7 @@
               { type: "MenuItem", text: "Start Debugging..." },
               { type: "MenuItem", text: "Attach to Process..." },
               { type: "MenuItem", text: "Open Crash Dump..." },
+              { type: "MenuItem", text: "Open Core Dump on Host..." },
               { type: "MenuItem", text: "", separator: true },
               { type: "MenuItem", text: "Step Over", shortcutText: "F10" },
               { type: "MenuItem", text: "Step Into", shortcutText: "F11" },
@@ -247,6 +249,7 @@
               },
               { type: "MenuItem", text: "Connect to Host..." },
               { type: "MenuItem", text: "Push to Host" },
+              { type: "MenuItem", text: "Merge Changes on Host..." },
               { type: "MenuItem", text: "Open Terminal on Host..." },
               { type: "MenuItem", text: "Disconnect from Host" },
               { type: "MenuItem", text: "", separator: true },

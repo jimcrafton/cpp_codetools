@@ -12,6 +12,9 @@ namespace CodeToolsVsix
     cpptools::CompileFlags compileFlagsWithBuild(const std::string& path, const cmakemodel::CompileSettingsIndex* settings)
     {
         cpptools::CompileFlags flags = cpptools::compileFlagsFor(path);
+        if (flags.forHost) {
+            return flags;
+        }
         const cmakemodel::CompileSettings* found = settings != nullptr ? settings->find(path) : nullptr;
         if (found != nullptr) {
             for (std::string& extra : found->toArgs()) flags.args.push_back(std::move(extra));
@@ -45,6 +48,12 @@ namespace CodeToolsVsix
             includeFolders_ = std::move(folders);
             ++settingsVersion_;
         }
+    }
+
+    void WorkspaceInfo::compileDatabaseChanged()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++settingsVersion_;
     }
 
     std::vector<std::string> WorkspaceInfo::includeFolders() const

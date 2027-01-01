@@ -1,7 +1,10 @@
 #include "RunTarget.h"
 
+#include <build/presets.h>
 #include <newui/utils.h>
 #include <paths/paths.h>
+#include <remote/process.h>
+#include <remote/work.h>
 
 #include <algorithm>
 #include <memory>
@@ -246,6 +249,39 @@ namespace codetools
         {
             plan.env = withOverrides(build::currentEnvironment(), settings.env);
         }
+        return plan;
+    }
+
+    std::optional<HostPlan> makeHostPlan(const build::TargetInfo& target, const LaunchSettings& settings, const std::filesystem::path& folder,
+                                         const std::string& root, const std::string& source, std::string& error)
+    {
+        HostPlan plan;
+        plan.exe = build::normalPosixPath(target.artifact);
+        if (plan.exe.rfind(root + "/", 0) != 0)
+        {
+            error = target.artifact + " is not in the project's folder on the host";
+            return std::nullopt;
+        }
+        for (const std::string& entry : settings.env)
+        {
+            if (entry.find('=') == std::string::npos || entry.front() == '=')
+            {
+                error = "Not NAME=value: " + entry;
+                return std::nullopt;
+            }
+        }
+        plan.cwd = plan.exe.substr(0, plan.exe.rfind('/'));
+        if (!settings.cwd.empty())
+        {
+            plan.cwd = remote::PathMap(folder, source).toRemote(workingFolder(settings.cwd, folder));
+            if (plan.cwd.empty())
+            {
+                error = "The working folder is not in the project, so the host doesn't have it: " + settings.cwd;
+                return std::nullopt;
+            }
+        }
+        plan.args = splitArguments(settings.args);
+        plan.env = withOverrides({}, settings.env);
         return plan;
     }
 }

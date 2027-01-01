@@ -157,6 +157,53 @@ TEST(ProfileSourceTest, TheCompiledTextIsFoundOnDiskKeptOrCommitted) {
     EXPECT_FALSE(compiledSource(committed, places)) << "not a commit's id";
 }
 
+// Stands for a host: its repository is another folder than the copy here, and only it runs git.
+class OtherFolder : public git::Runner {
+public:
+    git::Output run(const Call& call) override {
+        ++calls;
+        git::Output output;
+        build::ProcessOptions options;
+        options.args = call.args;
+        options.cwd = std::filesystem::u8path(call.cwd);
+        options.rawOutput = [&output](const char* data, std::size_t size) { output.out.append(data, size); };
+        std::vector<std::string> errors;
+        output.exitCode = build::runAndCapture(options, errors, output.err);
+        output.started = output.err.empty();
+        return output;
+    }
+    void stop() override {}
+
+    int calls = 0;
+};
+
+TEST(ProfileSourceTest, OfAFolderOnAHostTheCommittedTextComesFromThere) {
+    const TempFolder folder("profile_there");
+    const std::string first = "int a;\nint b;\n";
+    folder.write("there/Src/Main.cpp", first);
+    folder.git({"init", "-q", "there"});
+    folder.git({"-C", "there", "add", "-A"});
+    folder.git({"-C", "there", "commit", "-q", "-m", "first"});
+    folder.write("copy/Src/Main.cpp", "edited\n");   // has no .git
+    const std::string there = (folder.path() / "there").generic_u8string();
+    git::Repository repository;
+    repository.root = folder.path() / "copy";
+    repository.there = {there, there + "/.git", there + "/.git"};
+    const auto runner = std::make_shared<OtherFolder>();
+    SourcePlaces places;
+    places.git = std::make_shared<git::Client>(runner, repository);
+    places.commit = git::headOf(*places.git);
+    ASSERT_EQ(places.commit.size(), 40u);
+
+    runner->calls = 0;
+    EXPECT_EQ(compiledSource({(folder.path() / "copy" / "Src" / "Main.cpp").u8string(), checksumOf(first)}, places), first);
+    EXPECT_GT(runner->calls, 0);
+    runner->calls = 0;
+    EXPECT_FALSE(compiledSource({(folder.path() / "there" / "Src" / "Other.cpp").u8string(), checksumOf(first)}, places));
+    EXPECT_FALSE(compiledSource({"\\\\localhost\\C$\\x.cpp", checksumOf(first)}, places));
+    EXPECT_EQ(runner->calls, 0) << "not of the copy: the host isn't asked";
+}
+
 // A share gets the user's Windows sign-in, so a profile that names one must not make us look there.
 TEST(ProfileSourceTest, OnlyFilesOnADriveAreRead) {
     TempFolder folder("drive");

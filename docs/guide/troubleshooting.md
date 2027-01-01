@@ -25,7 +25,23 @@ are, and codetools names them.
 
 **A breakpoint is never hit.** Build a Debug preset, and check that the right target is selected.
 
-**My program waits for input that I can't give.** Ctrl+F5 gives it no keyboard. Run it in the Terminal.
+**My program waits for input that I can't give.** Ctrl+F5 on this computer gives it no keyboard. Run it in the Terminal. On a host you type to it in
+the Terminal panel's Program tab.
+
+**Linux code shows errors, or `#ifdef __linux__` is faded.** Pick the host in the Build Host toolbar and build once: the editors need its headers and
+compile commands. If it stays, Output says why after "remote:". Building again picks up a library you installed there.
+
+**My change isn't on the host.** The status bar says what waits. Without a connection, use Tools > Connect to Host...; if it says *changed on both sides*,
+use Tools > Merge Changes on Host.... Output lists files that aren't sent, such as those git ignores there.
+
+**"This folder is built on ...: connect first".** The open folder is a copy of one on a host, and only that host builds it. Use Tools > Connect to Host....
+
+**A change on the host doesn't show up here.** Output says so when the host can't tell codetools of changes: they then come within several seconds
+instead of at once. That is so on network drives, on Windows' own drives in WSL (`/mnt/c`), and when Linux has no more file watches
+(`fs.inotify.max_user_watches`). A file that a program keeps open for writing comes once it is closed. What git ignores there never comes.
+
+**My program crashed on the host.** Start it with F5 to stop at the crash, or open what it left: **Debug > Open Core Dump on Host...**. When there is none,
+turn on **Options > Remote Hosts > Keep core dumps** and run it again.
 
 ## Git
 
@@ -33,6 +49,9 @@ are, and codetools names them.
 
 **Git says the folder belongs to someone else.** This is git's own safety check. If you trust the folder, run in the Terminal:
 `git config --global --add safe.directory <folder>`
+
+**No branch or changes in a folder on a host.** Connect first. If you are, Output says why: git is missing there, or the folder isn't the
+repository's top.
 
 **A file filter or LFS file shows up as changed.** The repository uses a program codetools doesn't run by itself. If you trust the project, choose
 **Git > Trust This Folder's Git Settings**.
@@ -57,7 +76,7 @@ are, and codetools names them.
 
 - Panels for threads, memory, registers and disassembly, and conditional breakpoints
 - A test explorer
-- Working on another computer or in WSL
+- Git in a part of a repository on a host, and Mac hosts
 - Linux and macOS
 
 Plans are in the [roadmap](../feature-roadmap.md).

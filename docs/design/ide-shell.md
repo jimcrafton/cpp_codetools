@@ -26,7 +26,7 @@ A feature is a `newui::Controller` owned by the root view. It keeps its state, i
 | Build and run | `BuildController`, `RunController`, `DebuggerController`, `ProgramUsageController` (`ide/profile/`: the Performance panel), `ProfileController` (Debug > Profile, and the kept profiles; the tab is `ProfileView`), `ProfileCodeController` (which template a function is of, its loops, where its lines are now), `ProfileHeatController` (its heat in the editors) |
 | Creating | `NewFileController`, `NewProjectController`, `AddTargetController` |
 | Git (`ide/git/`) | `GitController` (status), then one each for changes, diffs, editor marks, history, branches, conflicts, merges, the repository view and SSH keys |
-| Remote hosts (`ide/remote/`) | `HostsController` (the connection), `HostWorkController` (push, run on the host, the backend that builds there) |
+| Remote hosts (`ide/remote/`) | `HostsController` (the connection), `HostWorkController` (push, run on the host, the backend that builds there), `HostFolderController` (a folder that is on the host: its copy here), `HostConflictController` (its conflicts, in the merge editor) |
 | Designer | `DesignerCommandsController` |
 | Automation | `McpController`, `ClaudeController`, `ScriptingController`, `TerminalController`, and the host controllers in `ide/hosts/` |
 

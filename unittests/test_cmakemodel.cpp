@@ -220,7 +220,7 @@ TEST(CMakeModel, ReadsThisRepositorysOwnBuildTree) {
     ASSERT_TRUE(result.ok()) << result.error;
     if (result.skipped > 0) GTEST_SKIP() << "this build's reply is incomplete (" << result.skipped << " target files missing)";
     const Model& model = result.model;
-    EXPECT_EQ(model.configuration, "Debug");
+    EXPECT_FALSE(model.configuration.empty()) << "a Ninja tree has only its own";
 
     const Target* tool = model.find("cppoutline");
     ASSERT_NE(tool, nullptr);

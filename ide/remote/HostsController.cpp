@@ -103,9 +103,36 @@ namespace codetools
         quickPick_->open(*this);
     }
 
+    void HostsController::pickForFolder()
+    {
+        pick(For::Folder);
+    }
+
+    void HostsController::folderPicked(bool opened)
+    {
+        if (forFolder_ && !opened && agent_ != nullptr)
+        {
+            disconnect();
+        }
+        forFolder_ = false;
+    }
+
+    std::string HostsController::nameOf(const std::string& shown)
+    {
+        std::vector<std::string> problems;
+        for (const remote::Host& host : hosts(problems))
+        {
+            if (host.shown() == shown)
+            {
+                return host.name;
+            }
+        }
+        return shown;
+    }
+
     std::string HostsController::placeholder() const
     {
-        return for_ == For::Connect ? "Connect to a host" : "Open a terminal on a host";
+        return for_ == For::Connect ? "Connect to a host" : for_ == For::Folder ? "Open a folder on a host" : "Open a terminal on a host";
     }
 
     void HostsController::start(QuickPickModel& model)
@@ -144,9 +171,13 @@ namespace codetools
             if (host.name == item.text)
             {
                 newui::RunLoop::current().post(this, [this, host, what = for_]() {
-                    if (what == For::Connect)
+                    if (what == For::Folder && agent() != nullptr && host_.shown() == host.shown())
                     {
-                        connectTo(host);
+                        onFolderWanted(*this);
+                    }
+                    else if (what != For::Terminal)
+                    {
+                        connectTo(host, what == For::Folder);
                     }
                     else
                     {
@@ -158,9 +189,10 @@ namespace codetools
         }
     }
 
-    void HostsController::connectTo(const remote::Host& host)
+    void HostsController::connectTo(const remote::Host& host, bool forFolder)
     {
         stop();
+        forFolder_ = forFolder;
         std::string error;
         remote::Agent::Options options;
         options.env = build::currentEnvironment();
@@ -222,7 +254,7 @@ namespace codetools
         askpass_->finished();   // signed in: nothing asks any more
         info_ = info;
         const std::string host = host_.shown();
-        const bool folder = workspace_->hasFolder();
+        const bool folder = workspace_->hasFolder() && !forFolder_;
         const bool known = !folder || workspace_->hostAllowed(host);
         if (missing || !known)
         {
@@ -256,6 +288,10 @@ namespace codetools
     {
         say("Connected to " + host_.name + ": " + info_.shown());
         onConnectionChanged(*this);
+        if (forFolder_)
+        {
+            onFolderWanted(*this);
+        }
         context_->commands->invalidate();
         const auto tools = std::make_shared<std::vector<Tool>>();   // the agent's thread fills it, and gives it away with the last message
         agent_->open("tools", "{}", [this, tools, post = poster()](remote::Message& message) {
@@ -287,7 +323,7 @@ namespace codetools
             {
                 for (const Tool& tool : tools)
                 {
-                    if (tool.name == name)
+                    if (tool.name == name || tool.name.rfind(name + "-", 0) == 0)   // lldb-dap-20
                     {
                         any = true;
                         OutputController::append(std::string("    ") + kind.title + ": " + (tool.version.empty() ? tool.name : tool.version) + "  (" + tool.path + ")");

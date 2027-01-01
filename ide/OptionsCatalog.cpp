@@ -212,6 +212,18 @@ namespace codetools
             textOption(S::kRemoteHosts, "Remote Hosts", "Hosts",
                        "The Linux and Mac computers you connect to, separated by ;. Such as Dev box = ssh me@devbox; Ubuntu = wsl Ubuntu. "
                        "ssh uses your own ssh config and keys."),
+            textOption(S::kRemoteCopies, "Remote Hosts", "Copies of host folders",
+                       "Where File > Open Folder on Host keeps its copies on this computer. Empty: %LOCALAPPDATA%\\codetools\\hosts. "
+                       "Applies to folders you open from now on."),
+            textOption(S::kRemoteDebuggers, "Remote Hosts", "Debuggers",
+                       "The debugger on a host, when you want another than the one codetools picks: Dev box = gdb; Ubuntu = /opt/llvm/bin/lldb-dap. "
+                       "Otherwise lldb-dap 20 or later, else gdb 14 or later."),
+            boolOption(S::kRemoteInTerminal, "Remote Hosts", "Run programs in the Terminal panel",
+                       "You can type to them there. Off: their output goes to Output or the Debug console, and they get no input. "
+                       "Applies from the next start."),
+            boolOption(S::kRemoteCoreDumps, "Remote Hosts", "Keep core dumps",
+                       "A program run on a host without the debugger may leave a core dump when it crashes, for Debug > Open Core Dump on Host. "
+                       "They can be large, and stay on the host until you delete them."),
             intOption(S::kClaudeMaxTurns, "Claude/Panel", "Steps per prompt",
                       "Model calls per prompt before the panel stops and offers Continue.", 1, 500, "steps"),
             textOption(S::kClaudeModels, "Claude/Panel", "Models",

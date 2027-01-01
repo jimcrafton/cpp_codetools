@@ -7,6 +7,7 @@
 #include <psapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cwctype>
 #include <memory>
 
@@ -102,7 +103,7 @@ std::filesystem::path findOnPath(const std::string& exe, const Environment& env)
 
 namespace {
 
-// pump() looks at the pipe every 15 ms: with the default 4 KB, a program that writes more waits for it each time.
+// With the default 4 KB, a program that writes more waits for pump() each time.
 constexpr DWORD kOutputPipeBytes = 1 << 20;
 
 std::wstring environmentBlock(const Environment& env) {
@@ -135,6 +136,28 @@ std::string lastError(const char* what) {
     return std::string(what) + ": " + message;
 }
 
+// A pipe for the child's output. CreatePipe's can't be read overlapped, and pump() waits for the process too. The name is nobody's business: one
+// instance, only from this computer, and start() fails if someone else opened or made it first.
+bool outputPipe(Handle& read, Handle& write) {
+    static std::atomic<unsigned> last{0};
+    LARGE_INTEGER now{};
+    ::QueryPerformanceCounter(&now);
+    const std::wstring name = L"\\\\.\\pipe\\codetools-output-" + std::to_wstring(::GetCurrentProcessId()) + L"-" + std::to_wstring(++last) + L"-" + std::to_wstring(now.QuadPart);
+    const HANDLE ours = ::CreateNamedPipeW(name.c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                           PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, kOutputPipeBytes, 0, nullptr);
+    if (ours == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    read.reset(ours);
+    SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+    const HANDLE childs = ::CreateFileW(name.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, 0, &inherit, OPEN_EXISTING, 0, nullptr);
+    if (childs == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    write.reset(childs);
+    return true;
+}
+
 } // namespace
 
 Process::~Process() {
@@ -149,30 +172,22 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
         return false;
     }
     SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
-    HANDLE readRaw = nullptr;
-    HANDLE writeRaw = nullptr;
-    if (!::CreatePipe(&readRaw, &writeRaw, &inherit, kOutputPipeBytes)) {
-        error = lastError("CreatePipe");
+    Handle read;
+    Handle write;
+    if (!outputPipe(read, write)) {
+        error = lastError("output pipe");
         return false;
     }
-    Handle read(readRaw);
-    Handle write(writeRaw);
-    ::SetHandleInformation(readRaw, HANDLE_FLAG_INHERIT, 0);
     Handle nul(::CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr));
 
     // Optional stderr pipe (its own lines) and stdin pipe (Process::write). Our ends are not inherited.
     Handle errorRead;
     Handle errorWrite;
     if (options.errorLines || options.rawErrors) {
-        HANDLE r = nullptr;
-        HANDLE w = nullptr;
-        if (!::CreatePipe(&r, &w, &inherit, kOutputPipeBytes)) {
-            error = lastError("CreatePipe");
+        if (!outputPipe(errorRead, errorWrite)) {
+            error = lastError("output pipe");
             return false;
         }
-        errorRead.reset(r);
-        errorWrite.reset(w);
-        ::SetHandleInformation(r, HANDLE_FLAG_INHERIT, 0);
     }
     Handle inputRead;
     Handle inputWrite;
@@ -188,7 +203,7 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
         ::SetHandleInformation(w, HANDLE_FLAG_INHERIT, 0);
     }
     HANDLE childInput = options.input ? inputRead.get() : nul.get();
-    HANDLE childError = errorWrite ? errorWrite.get() : writeRaw;
+    HANDLE childError = errorWrite ? errorWrite.get() : write.get();
 
     Handle job(::CreateJobObjectW(nullptr, nullptr));
     if (!job) {
@@ -204,7 +219,7 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
     ::SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits));
 
     // Only the child's pipe ends and NUL are inherited, not every inheritable handle the IDE holds.
-    std::vector<HANDLE> inherited{writeRaw};
+    std::vector<HANDLE> inherited{write.get()};
     for (HANDLE h : {nul.get(), errorWrite.get(), inputRead.get()}) {
         if (h != nullptr && h != INVALID_HANDLE_VALUE) {
             inherited.push_back(h);
@@ -224,7 +239,7 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
     si.StartupInfo.cb = sizeof(si);
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     si.StartupInfo.hStdInput = childInput;
-    si.StartupInfo.hStdOutput = writeRaw;
+    si.StartupInfo.hStdOutput = write.get();
     si.StartupInfo.hStdError = childError;
     si.lpAttributeList = attrs;
 
@@ -281,49 +296,95 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
 
 namespace {
 
-// One output pipe.
-struct Stream {
-    HANDLE pipe = nullptr;
-    LineReader lines;
-    std::function<void(const char*, std::size_t)> raw;   // set: gets the bytes instead of `lines`
-    bool done = false;
+// One output pipe, with a read under way whenever it is empty.
+class Stream {
+public:
+    Stream(HANDLE pipe, LineReader lines, std::function<void(const char*, std::size_t)> raw) : lines(std::move(lines)), pipe_(pipe), raw_(std::move(raw)) {
+        if (pipe_ != nullptr) {
+            event_.reset(::CreateEventW(nullptr, TRUE, FALSE, nullptr));
+            buffer_.resize(kBufferBytes);
+        }
+        done_ = !event_;
+    }
+    ~Stream() { stop(); }
+    Stream(const Stream&) = delete;
+    Stream& operator=(const Stream&) = delete;
 
-    // Reads what is there; true when something was read.
+    bool done() const { return done_; }
+    HANDLE event() const { return event_.get(); }   // set when poll() has something
+
+    // Takes what is there; true when something was.
     bool poll() {
-        if (done) {
+        if (done_) {
             return false;
         }
-        DWORD available = 0;
-        if (!::PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr)) {
-            done = true;   // every writer is gone
-            return false;
+        if (!reading_) {
+            read_ = OVERLAPPED{};
+            read_.hEvent = event_.get();   // ReadFile resets it
+            if (!::ReadFile(pipe_, buffer_.data(), static_cast<DWORD>(buffer_.size()), nullptr, &read_) && ::GetLastError() != ERROR_IO_PENDING) {
+                done_ = true;   // every writer is gone
+                return false;
+            }
+            reading_ = true;
         }
-        if (available == 0) {
-            return false;
-        }
-        char buffer[65536];
         DWORD got = 0;
-        if (!::ReadFile(pipe, buffer, (std::min)(available, static_cast<DWORD>(sizeof(buffer))), &got, nullptr) || got == 0) {
-            done = true;
+        if (!::GetOverlappedResult(pipe_, &read_, &got, FALSE)) {
+            if (::GetLastError() != ERROR_IO_INCOMPLETE) {
+                reading_ = false;
+                done_ = true;
+            }
             return false;
         }
-        if (raw) {
-            raw(buffer, got);
-        } else {
-            lines.add(buffer, got);
-        }
+        reading_ = false;
+        take(got);
         return true;
     }
+
+    // Nothing more is read. What a read under way got at the last moment still counts.
+    void stop() {
+        if (reading_) {
+            DWORD got = 0;
+            ::CancelIoEx(pipe_, &read_);
+            if (::GetOverlappedResult(pipe_, &read_, &got, TRUE)) {
+                take(got);
+            }
+            reading_ = false;
+        }
+        done_ = true;
+    }
+
+    LineReader lines;
+
+private:
+    static constexpr std::size_t kBufferBytes = 65536;
+
+    void take(DWORD got) {
+        if (got == 0) {
+            return;   // the program wrote nothing, literally
+        }
+        if (raw_) {
+            raw_(buffer_.data(), got);
+        } else {
+            lines.add(buffer_.data(), got);
+        }
+    }
+
+    HANDLE pipe_;
+    std::function<void(const char*, std::size_t)> raw_;   // set: gets the bytes instead of `lines`
+    Handle event_;
+    std::vector<char> buffer_;
+    OVERLAPPED read_{};
+    bool reading_ = false;
+    bool done_ = false;
 };
 
 } // namespace
 
 void Process::pump(LineHandler onLine, LineHandler onErrorLine, ExitHandler onExit) {
     HANDLE process = process_;
-    Stream out{readPipe_, {&onLine, &options_}, options_.rawOutput};
-    Stream err{errorPipe_, {&onErrorLine, &options_}, options_.rawErrors};
-    err.done = errorPipe_ == nullptr;
-    // Peek instead of a blocking read: a helper the build leaves running (mspdbsrv) can hold the pipe open after the
+    Stream out(readPipe_, {&onLine, &options_}, options_.rawOutput);
+    Stream err(errorPipe_, {&onErrorLine, &options_}, options_.rawErrors);
+    // The process is waited for as well as its pipes: a helper the build leaves running (mspdbsrv) can hold a pipe open after the
     // program itself has exited, and its output must not keep the build "running".
     bool exited = false;
     for (;;) {
@@ -332,11 +393,21 @@ void Process::pump(LineHandler onLine, LineHandler onErrorLine, ExitHandler onEx
         if (readOut || readErr) {
             continue;
         }
-        if (exited || (out.done && err.done)) {
+        if (exited || (out.done() && err.done())) {
             break;   // exited and drained, or every writer gone
         }
-        exited = ::WaitForSingleObject(process, 15) == WAIT_OBJECT_0;
+        HANDLE waited[3] = {process};
+        DWORD count = 1;
+        for (const Stream* stream : {&out, &err}) {
+            if (!stream->done()) {
+                waited[count++] = stream->event();
+            }
+        }
+        ::WaitForMultipleObjects(count, waited, FALSE, INFINITE);
+        exited = ::WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
     }
+    out.stop();
+    err.stop();
     out.lines.deliver(true);
     err.lines.deliver(true);
     ::WaitForSingleObject(process, INFINITE);

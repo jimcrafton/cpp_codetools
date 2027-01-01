@@ -66,6 +66,8 @@ public:
     // Members/elements of a Variable::expression, at most maxChildren.
     virtual Result children(const std::string& expression, std::vector<Variable>& out, std::size_t maxChildren = kMaxChildren) = 0;
     virtual EvalResult evaluate(const std::string& expression) = 0;   // C++ syntax, current frame
+    // An expression (evaluate, children, a breakpoint's condition) can call the program's functions, system() too: only for who may run anything there.
+    virtual bool expressionsRunCode() const { return false; }
     virtual Result readMemory(std::uint64_t address, std::size_t length, std::vector<std::uint8_t>& out) = 0;
     virtual Result registers(std::vector<RegisterValue>& out) = 0;
     virtual Result modules(std::vector<ModuleInfo>& out) = 0;

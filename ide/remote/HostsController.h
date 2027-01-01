@@ -50,13 +50,20 @@ namespace codetools
         const remote::HostInfo& info() const { return info_; }
         // agent() is another one now, or null.
         newui::Delegate<HostsController> onConnectionChanged;
+        // For File > Open Folder on Host: the user picks a host, and once connected onFolderWanted is called. folderPicked() ends that; false: no
+        // folder was opened, so a connection made only for one ends.
+        void pickForFolder();
+        void folderPicked(bool opened);
+        newui::Delegate<HostsController> onFolderWanted;
+        // Its name in the setting now; else `shown` itself.
+        static std::string nameOf(const std::string& shown);
         void shutdown();
 
     protected:
         void beforeDestruction() override;
 
     private:
-        enum class For { Connect, Terminal };
+        enum class For { Connect, Terminal, Folder };
         struct Tool
         {
             std::string name;
@@ -71,7 +78,7 @@ namespace codetools
         void picked(const QuickPickItem& item) override;
 
         void pick(For what);
-        void connectTo(const remote::Host& host);
+        void connectTo(const remote::Host& host, bool forFolder);
         void probed(const remote::HostInfo& info, bool missing);
         void ready();
         void listTools(const std::vector<Tool>& tools);
@@ -89,6 +96,7 @@ namespace codetools
         WorkspaceController* workspace_ = nullptr;
         TestPlaces places_;
         For for_ = For::Connect;
+        bool forFolder_ = false;                  // the connection is to open a folder there, not for the one that is open
         remote::Host host_;                       // agent_'s
         remote::HostInfo info_;                   // what it said it is
         std::uint64_t run_ = 0;                   // what an earlier connection posts is dropped

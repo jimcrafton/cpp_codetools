@@ -49,6 +49,8 @@ namespace codetools
     class SshKeyController;
     class GitController;
     class HostsController;
+    class HostConflictController;
+    class HostFolderController;
     class HostWorkController;
     class GitDiffController;
     class HistoryController;
@@ -116,6 +118,7 @@ namespace codetools
         // After bindMenus(): the buttons' names and keys are the menu items'.
         void addToolbars();
         void saveToolbars();   // to the user's settings
+        void saveMergeLayout(bool middle);
         void saveSetting(const std::string& key, const std::optional<std::wstring>& value, const std::string& failed);
         void setStatus(const std::string& text);
         void addTestClassEdit(newui::MenuBar& bar);
@@ -172,6 +175,8 @@ namespace codetools
         SshKeyController* sshKeys_ = nullptr;
         HostsController* hosts_ = nullptr;
         HostWorkController* hostWork_ = nullptr;
+        HostFolderController* hostFolder_ = nullptr;
+        HostConflictController* hostConflicts_ = nullptr;
         LanguageCommandsController* languageCommands_ = nullptr;   // owned (createOwned)
         ReferencesController* references_ = nullptr;   // owned (createOwned), as the next three
         QuickPickController* quickPick_ = nullptr;

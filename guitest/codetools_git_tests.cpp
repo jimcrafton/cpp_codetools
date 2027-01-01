@@ -1148,3 +1148,40 @@ TEST(GitGui, TheChangesPanelDocksOnAnySide) {
     app.chooseMenuItem("menuBar", "View", "Changes");
     EXPECT_GE(app.find("changesPanelView").x, app.find("rightArea").x - 1) << "as it was left";
 }
+
+// The result is shorter than the sides there: they were scrolled past their own "Take" heads.
+TEST(GitMcp, AConflictOnTheFirstLineShowsTheHeadsOfBothSides) {
+    Repo repo;
+    repo.write("notes.txt", "one\n");
+    repo.git("add -A");
+    repo.git("commit -q -m Notes");
+    repo.git("switch -q -c other");
+    repo.write("notes.txt", "theirs\n");
+    repo.git("commit -q -a -m Other");
+    repo.git("switch -q main");
+    repo.write("notes.txt", "mine\n");
+    repo.git("commit -q -a -m Mine");
+    repo.git("merge other");
+    const std::string pipe = pipeName();
+    guitest::App app(CODETOOLS_EXE, repo.arguments(pipe));
+    guitest::McpClient client(pipe);
+    std::string seen;
+    ASSERT_TRUE(statusHas(client, "conflicted", seen)) << seen;
+    client.call("open_document", "{\"path\":\"" + repo.file("notes.txt").generic_string() + "\"}");
+    std::string ran;   // enabled once the open file's conflict is known
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() {
+        ran = text(client.call("run_command", R"({"id":"git.mergeEditor"})"));
+        return has(ran, "\"ok\":true");
+    })) << ran;
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.property("mergeText", "text").find("Conflict 1 of 1") != std::string::npos; })) << ran;
+    for (const auto& [pane, link] : { std::pair("mergeMine", "Take Mine"), std::pair("mergeTheirs", "Take Theirs") }) {
+        std::string drawn;
+        EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&, pane = pane, link = link]() {
+            drawn.clear();
+            for (const guitest::DrawnItem& item : app.items(pane)) {
+                drawn += item.kind + " " + item.text + "\n";
+            }
+            return has(drawn, link);
+        })) << pane << ":\n" << drawn;
+    }
+}

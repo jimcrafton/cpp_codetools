@@ -3,6 +3,7 @@
 
 #include "dbg/dappipe.h"
 #include "dbg/isession.h"
+#include "dbg/programterminal.h"
 
 #include <filesystem>
 #include <functional>
@@ -12,8 +13,9 @@
 
 namespace dbg {
 
-// Differences from DebugSession: no crash dumps, no execute data breakpoints; a program it launched can't be detached (it ends with the
-// debugger); what the program prints is in console(), and it gets no input. The debugger may be on another computer, so nothing it says is
+// Differences from DebugSession: a core dump of its own system (LaunchOptions::core) instead of Windows' crash dumps, no execute data breakpoints; a program it launched can't be detached (it ends with the
+// debugger); what the program prints is in console(), and it gets no input, unless it
+// has a terminal (Options::terminal). The debugger may be on another computer, so nothing it says is
 // trusted: no source file on a share, limited sizes.
 class DapSession : public IDebugSession {
 public:
@@ -26,6 +28,8 @@ public:
         // Between a file here and the debugger's name for it. Unset, or an empty result: the same name on both sides.
         std::function<std::string(const std::filesystem::path& file)> toHost;
         std::function<std::filesystem::path(const std::string& file)> toLocal;
+        // Where the program runs, for the first launch; its end is always said. Unset: without a terminal.
+        std::shared_ptr<ProgramTerminal> terminal;
     };
 
     explicit DapSession(Options options);
@@ -63,6 +67,7 @@ public:
     Result children(const std::string& expression, std::vector<Variable>& out, std::size_t maxChildren = kMaxChildren) override;
     // gdb doesn't call the program's functions for it; lldb does.
     EvalResult evaluate(const std::string& expression) override;
+    bool expressionsRunCode() const override;
     Result readMemory(std::uint64_t address, std::size_t length, std::vector<std::uint8_t>& out) override;
     Result registers(std::vector<RegisterValue>& out) override;
     Result modules(std::vector<ModuleInfo>& out) override;

@@ -131,12 +131,14 @@ if(MSVC)
 endif()
 
 # remote_tests - the hosts of docs/remote-host-plan.md, against WSL when there is one (wslssh.h: over ssh too).
-add_executable(remote_tests test_remote.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_build.cpp test_remote_link.cpp test_remote_debug.cpp remotehost.h tempfolder.h wslssh.h)
+add_executable(remote_tests test_remote.cpp test_remote_git.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_folder.cpp test_remote_copy.cpp test_remote_build.cpp test_remote_link.cpp test_remote_debug.cpp test_remote_terminal.cpp test_remote_cores.cpp test_remote_headers.cpp remotehost.h remotescreen.h tempfolder.h wslssh.h)
 target_compile_definitions(remote_tests PRIVATE AGENT_PROGRAMS="${CODETOOLS_AGENT_DIR}" DAP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/dap")
 if(TARGET codetools_agent)
     add_dependencies(remote_tests codetools_agent)
 endif()
-target_link_libraries(remote_tests PRIVATE remote cppdebug git GTest::gtest_main)
+target_link_libraries(remote_tests PRIVATE remote cppdebug git cpptools GTest::gtest_main)
+cpptools_copy_libclang_dll(remote_tests)
+target_compile_definitions(remote_tests PRIVATE CLANG_HEADERS="${CPPCODETOOLS_CLANG_HEADERS}")
 target_compile_definitions(remote_tests PRIVATE BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
 if(MSVC)
     target_compile_options(remote_tests PRIVATE /utf-8)
@@ -213,7 +215,7 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_merge_result_model.cpp ../ide/git/MergeResultModel.cpp
     test_toolbars.cpp ../ide/CommandsController.cpp ../ide/ToolbarTray.cpp ../ide/ToolbarsController.cpp ../extension/NativeEditControls/HoverTooltip.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(ide_tests PRIVATE newui bcrypt profile paths cppbuild classmodel claudepanel cmakemodel lex git cpptools cpptools_codegen GTest::gtest_main)
+target_link_libraries(ide_tests PRIVATE newui bcrypt profile paths cppbuild classmodel claudepanel cmakemodel lex git remote cpptools cpptools_codegen GTest::gtest_main)
 cpptools_copy_libclang_dll(ide_tests)
 add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours
 add_executable(profile_stub fixtures/profile_stub.cpp)   # test_profile_recorder: the collector and codetools_profile

@@ -5,14 +5,11 @@
 
 #include <algorithm>
 #include <cwctype>
-#include <filesystem>
-#include <fstream>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 
 namespace git {
-
-namespace fs = std::filesystem;
 
 namespace {
 
@@ -21,7 +18,6 @@ constexpr std::size_t kMostCompared = 3000;      // lines of both sides
 constexpr std::size_t kLongestCompared = 2000;   // characters in a line
 constexpr std::size_t kTellingCharacters = 4;    // letters and digits; "}" and "else" are alike everywhere
 constexpr std::size_t kShortId = 8;
-constexpr std::uintmax_t kMostStateBytes = 1u << 20;
 
 // The line is seven of `c`, alone or with a label.
 bool isMarker(const std::wstring& line, wchar_t c, std::wstring* label = nullptr) {
@@ -48,15 +44,6 @@ std::vector<std::pair<std::size_t, std::size_t>> linesIn(const std::wstring& tex
         at = end + 1;
     }
     return lines;
-}
-
-std::string stateFile(const fs::path& file) {
-    std::error_code ec;
-    if (!fs::is_regular_file(file, ec) || fs::file_size(file, ec) > kMostStateBytes) {
-        return {};
-    }
-    std::ifstream in(file, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
 std::string firstLine(const std::string& text) {
@@ -197,16 +184,22 @@ Replacement keep(const std::wstring& text, const Conflict& conflict, Keep what) 
 
 MergeState readMergeState(Client& client, const std::string& branch) {
     MergeState state;
-    const fs::path& dir = client.repository().gitDir;
-    std::error_code ec;
-    for (const char* folder : {"rebase-merge", "rebase-apply"}) {
-        const std::string onto = firstLine(stateFile(dir / folder / "onto"));
+    // All at once: on a host each call is a trip.
+    const std::vector<std::string> names = {"rebase-merge/onto", "rebase-merge/head-name", "rebase-apply/onto", "rebase-apply/head-name", "REBASE_HEAD",
+                                            "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "MERGE_MSG"};
+    const std::vector<std::optional<std::string>> files = client.stateFiles(names);
+    const auto stateFile = [&](const std::string& name) {
+        const auto& file = files[static_cast<std::size_t>(std::find(names.begin(), names.end(), name) - names.begin())];
+        return file ? *file : std::string();
+    };
+    for (const std::string folder : {"rebase-merge", "rebase-apply"}) {
+        const std::string onto = firstLine(stateFile(folder + "/onto"));
         if (!isId(onto)) {
             continue;
         }
         const std::string prefix = "refs/heads/";
-        const std::string name = firstLine(stateFile(dir / folder / "head-name"));
-        const std::string at = firstLine(stateFile(dir / "REBASE_HEAD"));
+        const std::string name = firstLine(stateFile(folder + "/head-name"));
+        const std::string at = firstLine(stateFile("REBASE_HEAD"));
         state.kind = MergeState::Kind::Rebase;
         state.mine = nameOf(client, onto);
         state.mineSubject = subjectOf(client, onto);
@@ -218,7 +211,7 @@ MergeState readMergeState(Client& client, const std::string& branch) {
                                                               {"CHERRY_PICK_HEAD", MergeState::Kind::CherryPick},
                                                               {"REVERT_HEAD", MergeState::Kind::Revert}};
     for (const auto& [file, kind] : heads) {
-        const std::string id = firstLine(stateFile(dir / file));
+        const std::string id = firstLine(stateFile(file));
         if (!isId(id)) {
             continue;
         }
@@ -227,7 +220,7 @@ MergeState readMergeState(Client& client, const std::string& branch) {
         state.mineSubject = subjectOf(client, "HEAD");
         state.theirs = kind == MergeState::Kind::Merge ? nameOf(client, id) : (kind == MergeState::Kind::Revert ? "without " : "") + id.substr(0, kShortId);
         state.theirsSubject = subjectOf(client, id);
-        state.message = withoutComments(stateFile(dir / "MERGE_MSG"));
+        state.message = withoutComments(stateFile("MERGE_MSG"));
         return state;
     }
     return state;

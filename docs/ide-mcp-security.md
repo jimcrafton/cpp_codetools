@@ -340,6 +340,7 @@ What one Allow covers (2026-12-24):
   The Claude panel asks once, in the debugger's group.
 - It opens no dialog and adds or selects no preset; a build that would mislead is refused with the reason unless `anyway` is set.
 - `profile_stop` ends only a recording that `profile_start` began. The commands `profile.start` and `profile.stop` stay the user's.
+- Nothing on a host: a folder that is built there is refused, and so is a program for Linux built here.
 - There is no `profile_attach`.
 
 **Commands (2026-12-24, feature 38 TM-3).** `terminal_run` runs a command line in the Terminal panel's "Claude" tab. It asks at

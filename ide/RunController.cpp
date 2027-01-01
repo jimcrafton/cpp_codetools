@@ -61,8 +61,21 @@ namespace codetools
             buildFinished(status);
             return newui::SyncReturn::Handled;
         });
+        connect(hostWork.onDebugReady, [this](HostWorkController&, HostWorkController::DebugStart& start) {
+            notStarted_ = debugger_->launchOn(std::move(start.debugger), start.options, start.target).error;
+            if (!notStarted_.empty())
+            {
+                context_->status("Not started: " + notStarted_);
+            }
+            return newui::SyncReturn::Handled;
+        });
+        // Connected, what they start may be a program on the host: not for MCP or a script. Known only once it is built.
+        const auto maybeOnHost = [this](Command command, bool whileDebugging) {
+            command.usesHost = [this, whileDebugging]() { return hostWork_->connected() && (whileDebugging || !debugger_->active()); };
+            return command;
+        };
         CommandsController& commands = *context.commands;
-        commands.add(withIcon("Images/icons/toolbar/debug-start.svg", withTooltip([this]() {
+        commands.add(maybeOnHost(withIcon("Images/icons/toolbar/debug-start.svg", withTooltip([this]() {
             return std::string(debugger_->active() ? "Continue" : "Start Debugging");
         }, {"debug.continue", [this]() {
             if (debugger_->active())
@@ -71,11 +84,13 @@ namespace codetools
                 return;
             }
             begin(Mode::Debug);
-        }, [this]() { return !debugger_->active() || debugger_->paused(); }, newui::vkF5})));
-        commands.add(withIcon("Images/icons/toolbar/run-start.svg", {"run.start", [this]() { begin(Mode::Run); }, [this]() { return !debugger_->active(); }, newui::vkF5, newui::kmCtrl}));
+        }, [this]() { return !debugger_->active() || debugger_->paused(); }, newui::vkF5})), false));
+        commands.add(maybeOnHost(withIcon("Images/icons/toolbar/run-start.svg", {"run.start", [this]() { begin(Mode::Run); }, [this]() { return !debugger_->active(); }, newui::vkF5, newui::kmCtrl}), true));
         commands.add(withIcon("Images/icons/toolbar/debug-stop.svg", mcpSafe({"debug.stop", [this]() { stop(); }, [this]() { return busy(); }, newui::vkF5, newui::kmShift})));
-        commands.add(withIcon("Images/icons/toolbar/debug-restart.svg", {"debug.restart", [this]() { restart(); },
-                              [this]() { return debugger_->active() && debugger_->launched().has_value(); }, newui::vkF5, newui::kmCtrl | newui::kmShift}));
+        commands.add(maybeOnHost(withIcon("Images/icons/toolbar/debug-restart.svg", {"debug.restart", [this]() { restart(); },
+                              [this]() { return debugger_->active() && debugger_->launched().has_value(); }, newui::vkF5, newui::kmCtrl | newui::kmShift}), true));
+        commands.add(hostCommand({"debug.openHostCore", [this]() { hostWork_->pickCore(); },
+                                  [this]() { return hostWork_->connected() && !debugger_->active() && !hostWork_->busy(); }}));
         commands.add(hostCommand({"run.host", [this]() { begin(Mode::Host); }, [this]() { return hostWork_->connected(); }}));
         commands.add({"run.settings", [this]() { editSettings({}); }});
     }
@@ -104,12 +119,17 @@ namespace codetools
             error = pending_ ? "a program is being built to start already" : "a program is being debugged already";
             return false;
         }
+        if (build_->onHost())
+        {
+            error = "the user builds on the host " + build_->session().backend()->host() + " now, and only they may start a program there";
+            return false;
+        }
         if ((alwaysLaunchChoice_ || build_->session().choices().empty()) && debugger_->launchChoice().exe.empty())
         {
             error = "there is nothing to build here: say which program to debug";
             return false;
         }
-        begin(Mode::Debug);
+        begin(Mode::Debug, {}, false);
         error = pending_ ? std::string() : notStarted_;
         return error.empty();
     }
@@ -124,7 +144,17 @@ namespace codetools
         return alwaysLaunchChoice_ || build_->session().choices().empty();
     }
 
-    void RunController::begin(Mode mode, const std::string& product)
+    bool RunController::hostReady()
+    {
+        if (hostWork_->connected() && !hostWork_->busy())
+        {
+            return true;
+        }
+        say(hostWork_->busy() ? "the host is still busy with the last thing; Shift+F5 stops it" : "connect to a host first: Tools > Connect to Host...");
+        return false;
+    }
+
+    void RunController::begin(Mode mode, const std::string& product, bool byUser)
     {
         if (program_.running())
         {
@@ -136,9 +166,13 @@ namespace codetools
             return;   // already building for a start
         }
         backToUsage_ = watchingUsage();   // before the build shows its panel
-        if (mode == Mode::Host && (!hostWork_->connected() || hostWork_->busy()))
+        if (const std::string why = build_->waitsForHost(); !why.empty())
         {
-            say(hostWork_->busy() ? "the host is still busy with the last thing; Shift+F5 stops it" : "connect to a host first: Tools > Connect to Host...");
+            say(why);
+            return;
+        }
+        if ((mode == Mode::Host || build_->onHost()) && !hostReady())
+        {
             return;
         }
         notStarted_.clear();
@@ -167,7 +201,7 @@ namespace codetools
             }
             name = target->name;
         }
-        beginTarget(mode, name);
+        beginTarget(mode, name, std::nullopt, byUser);
     }
 
     void RunController::runProduct(const std::string& target, CodeToolsVsix::ProductAction action)
@@ -275,16 +309,14 @@ namespace codetools
         notStarted_ = debugger_->launch(options).error;
     }
 
-    void RunController::beginTarget(Mode mode, const std::string& target, std::optional<dbg::LaunchOptions> once)
+    void RunController::beginTarget(Mode mode, const std::string& target, std::optional<dbg::LaunchOptions> once, bool byUser)
     {
-        if (build_->onHost())
+        if (build_->onHost() && !hostReady())
         {
-            say(target + " is built on " + build_->session().backend()->host() + ", and can't be started from here yet: use a terminal there (Tools > Open Terminal on Host), "
-                "or pick \"This computer\" in the Build Host toolbar");
             return;
         }
         // With no targets known yet, the build configures first and then there are some.
-        pending_ = Pending{mode, target, std::nullopt, std::move(once)};
+        pending_ = Pending{mode, byUser, target, std::nullopt, std::move(once)};
         std::string error;
         const auto bob = std::dynamic_pointer_cast<build::BobBackend>(build_->session().backend());
         if (bob)
@@ -363,6 +395,21 @@ namespace codetools
                 runUefi(pending.mode, target->name);
                 return;
             }
+            if (build_->onHost())
+            {
+                if (pending.mode == Mode::Profile)
+                {
+                    say(target->name + " is built on a host now, so it can't be profiled");   // chosen while this was built
+                    return;
+                }
+                if (!pending.byUser)
+                {
+                    say("not started: only the user may start a program on a host");
+                    return;
+                }
+                runBuiltThere(pending.mode, *target);
+                return;
+            }
             plan = makeLaunchPlan(*target, workspace_->launchSettings(target->name), build_->session().folder(), error);
         }
         if (!plan)
@@ -370,7 +417,7 @@ namespace codetools
             say(error);
             return;
         }
-        launch(pending.mode, *plan, pending.target);
+        launch(pending.mode, *plan, pending.target, pending.byUser);
     }
 
     void RunController::beginLaunchChoice(Mode mode)
@@ -400,16 +447,23 @@ namespace codetools
         launch(mode, plan, {});
     }
 
-    void RunController::launch(Mode mode, const LaunchPlan& plan, const std::string& target)
+    void RunController::launch(Mode mode, const LaunchPlan& plan, const std::string& target, bool byUser)
     {
-        if (mode == Mode::Host)
+        const bool forLinux = remote::readProgram(plan.exe).has_value();
+        if (forLinux && mode == Mode::Profile)
         {
-            runOnHost(plan, target);
+            say(plan.exe.filename().u8string() + " is a program for Linux, so it can't be profiled: only programs that run on this computer can");
             return;
         }
-        if (remote::readProgram(plan.exe))
+        if (forLinux && (!byUser || !hostWork_->connected()))
         {
-            say(plan.exe.filename().u8string() + " is a program for Linux: Debug > Run on Host runs it on the host you are connected to");
+            say(plan.exe.filename().u8string() + " is a program for Linux: " +
+                (byUser ? "connect to a host to start it there (Tools > Connect to Host...)" : "only the user may start it on a host"));
+            return;
+        }
+        if (mode == Mode::Host || forLinux)
+        {
+            runOnHost(mode, plan, target);
             return;
         }
         if (debugger_->active())
@@ -557,11 +611,41 @@ namespace codetools
         }
     }
 
-    void RunController::runOnHost(const LaunchPlan& plan, const std::string& target)
+    void RunController::runBuiltThere(Mode mode, const build::TargetInfo& target)
     {
+        std::string error;
+        const std::optional<HostPlan> plan = hostReady() ? makeHostPlan(target, workspace_->launchSettings(target.name), build_->session().folder(), hostWork_->buildRoot(), hostWork_->sourceFolder(), error) : std::nullopt;
+        if (!plan)
+        {
+            if (!error.empty())
+            {
+                say(error);
+            }
+            return;
+        }
+        HostWorkController::Program program;
+        program.target = target.name;
+        program.debug = mode == Mode::Debug;
+        program.there = plan->exe;
+        program.args = plan->args;
+        program.cwdThere = plan->cwd;
+        program.env = plan->env;
+        if (!hostWork_->run(program, error))
+        {
+            say(error);
+        }
+    }
+
+    void RunController::runOnHost(Mode mode, const LaunchPlan& plan, const std::string& target)
+    {
+        if (mode == Mode::Debug && bobFolder())
+        {
+            say("debugging " + plan.exe.filename().u8string() + " without symbols, so without breakpoints: bobc has no debug information for Linux yet");
+        }
         const LaunchSettings settings = target.empty() ? LaunchSettings() : workspace_->launchSettings(target);
         HostWorkController::Program program;
         program.target = target;
+        program.debug = mode == Mode::Debug;
         program.exe = plan.exe;
         program.args = splitArguments(plan.args);
         program.env = withOverrides({}, settings.env);   // on top of the host's own, so %NAME% stays as it is

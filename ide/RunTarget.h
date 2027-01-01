@@ -32,6 +32,20 @@ namespace codetools
     std::optional<LaunchPlan> makeLaunchPlan(const build::TargetInfo& target, const LaunchSettings& settings,
                                              const std::filesystem::path& folder, std::string& error);
 
+    // The same for a program that was built on a host, as paths there.
+    struct HostPlan
+    {
+        std::string exe;
+        std::vector<std::string> args;
+        std::string cwd;
+        build::Environment env;   // on top of the host's own
+    };
+
+    // `root`: where it is built there. `source`: `folder` there. The settings and the host's answer are not trusted: a program outside `root`, or a
+    // working folder outside the project, is refused.
+    std::optional<HostPlan> makeHostPlan(const build::TargetInfo& target, const LaunchSettings& settings, const std::filesystem::path& folder,
+                                         const std::string& root, const std::string& source, std::string& error);
+
     // What Start Debugging... opens with for a target: the product selected in the Products tab, else the Build panel's target.
     struct LaunchPrefill
     {

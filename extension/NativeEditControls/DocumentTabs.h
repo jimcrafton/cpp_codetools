@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -104,6 +105,8 @@ namespace CodeToolsVsix
         // Re-labels every tab: the file name, plus " *" while its editor has unsaved changes. Call
         // after anything that can change that (a save, an edit's dirty flag turning on).
         void refreshTitles();
+        // What else to say in a tab's title, by its file: "a.cpp (not sent yet)". The others lose theirs.
+        void setTitleNotes(const std::map<std::wstring, std::string>& notes);
         // What version control says about the files: its icon goes before a tab's own. Null: none is shown.
         void setFileStates(std::shared_ptr<const ExplorerFileStates> states);
         // GUI tests: a "tab" item for each tab (its title, detail = its path, parent = its icons' names, selected = the one shown).
@@ -183,6 +186,7 @@ namespace CodeToolsVsix
         ChangedOnDiskHandler changedOnDiskHandler_;
         std::unique_ptr<newui::FileWatcher> watcher_;   // created with the first open file, if a loop is pumping
         std::shared_ptr<const ExplorerFileStates> fileStates_;
+        std::map<std::string, std::string> titleNotes_;   // by ExplorerFileStates::keyOf()
         bool applyingDiskChanges_ = false;              // a prompt is up: its own events are not nested inside it
         newui::TabControl* tabControl_ = nullptr;
         std::vector<Tab> tabs_;   // index-aligned with tabControl_'s tabs

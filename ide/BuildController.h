@@ -80,21 +80,27 @@ namespace codetools
         // is another one: what was built on it before goes back to this computer.
         void offerHost(const std::string& name);
         bool onHost() const;
+        // Its builds belong on a host, also while that isn't connected: only the user starts them.
+        bool buildsThere() const;
+        std::string hostName() const;
+        // Why the open folder, a host's, can't be built now; empty: it can.
+        std::string waitsForHost() const;
         // Only the user picks it. False when it can't be now.
         bool buildOnHost(bool host);
         // The selected preset's build folder on this computer, also while the host is chosen.
-        std::filesystem::path localBuildDir() const { return onHost() ? compileDatabase_ : session_.binaryDir(); }
+        std::filesystem::path localBuildDir() const { return !onHost() ? session_.binaryDir() : livesOn_.empty() ? compileDatabase_ : std::filesystem::path(); }
         // Starts polling the session (needs the run loop).
         void start();
         // Cancels a run and lets go of the views (the window is closing).
         void shutdown();
 
-        // The open folder changed: its presets are read.
-        void setFolder(const std::string& folder);
+        // The open folder changed: its presets are read. livesOn: the host it is the copy of (File > Open Folder on Host), which alone builds its CMake
+        // project, in the folder there.
+        void setFolder(const std::string& folder, const std::string& livesOn = {});
         // The preset to select when a folder offers it (the session's, or what the user picked last).
         void setPreferredPreset(const std::string& id) { preferred_ = id; }
         // This computer's.
-        std::string selectedPreset() const { return onHost() ? localPreset_ : session_.selected(); }
+        std::string selectedPreset() const { return !livesOn_.empty() && !session_.backend() ? preferred_ : usesHostPreset() ? localPreset_ : session_.selected(); }
         bool select(const std::string& id);
         // The target to build ("" = all): what the user picked last, applied whenever the preset's targets have it.
         void setPreferredTarget(const std::string& name) { preferredTarget_ = name; }
@@ -128,8 +134,12 @@ namespace codetools
 
         // The selected preset's build folder is another one, or a run in it has just ended.
         newui::Delegate<BuildController, const std::string&> onBuildTreeChanged;
+        // A run is about to start; the documents are saved.
+        newui::Delegate<BuildController> onStarting;
         // The backend that builds the open folder on the host offered.
         newui::Delegate<BuildController, std::shared_ptr<build::Backend>&> onMakeHostBackend;
+        // Open C++ files are compiled another way now: on a host, or here again, or with other headers.
+        newui::Delegate<BuildController> onCompileCommandsChanged;
         // The session changed (a run's output, the presets, the folder's build system or its files): look again.
         newui::Delegate<BuildController> onSessionChanged;
         // A run has ended, its output and problems shown.
@@ -154,6 +164,8 @@ namespace codetools
         bool syncTargets();
         std::vector<std::string> hostRows() const;
         void leaveHost();   // builds here again
+        void readFolder(const std::filesystem::path& folder);   // its build system and presets, again or for the first time
+        bool usesHostPreset() const { return onHost() && livesOn_.empty(); }   // else there is one choice, kept with the folder
         void appendOutput(const std::vector<std::string>& lines);
         void openProblem(std::size_t row);
         // The build's errors and warnings in the open editors. Each preset keeps its last build's until it is built again.
@@ -191,11 +203,15 @@ namespace codetools
         std::string preferred_;
         std::string preferredTarget_;
         std::string offeredHost_;
+        std::string livesOn_;
+        bool waitsForHost_ = false;  // livesOn_ would build it, and isn't connected
         bool hostGone_ = false;      // the connection the host's backend has: as soon as nothing runs, builds are here again
         std::string localPreset_;    // while onHost(): what is selected here
         std::string hostPreset_;     // what the user picked last there
         std::filesystem::path compileDatabase_;   // what cpptools::setProjectCompileDatabase was last told
         std::filesystem::path compileRoot_;
+        build::HostEditing hostEditing_;          // what the editors were last given for the host
+        void showHostEditing();
         // bob.json5 as last seen (B-2): made, edited or removed, the folder's backend is found again.
         std::filesystem::path bobProjectFolder_;
         std::optional<std::filesystem::file_time_type> bobProjectStamp_;

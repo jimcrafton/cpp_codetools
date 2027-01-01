@@ -627,6 +627,21 @@ std::wstring mergedText(const Merge& merge, const std::vector<PartResult>& resul
     return text;
 }
 
+std::wstring mergedText(const std::wstring& mine, const std::wstring& base, const std::wstring& theirs, const std::wstring& mineLabel, const std::wstring& theirsLabel) {
+    Merge merge;
+    merge.mine = splitLines(mine);
+    merge.base = splitLines(base);
+    merge.theirs = splitLines(theirs);
+    merge.parts = mergeParts(merge.mine, merge.base, merge.theirs);
+    merge.endsWithBreak = mine.empty() || mine.back() == L'\n';
+    std::vector<PartResult> results(merge.parts.size());
+    for (std::size_t i = 0; i < results.size(); ++i) {
+        results[i].lines = merge.byItself(i);
+        results[i].settled = merge.parts[i].kind != Kind::Conflict;
+    }
+    return mergedText(merge, results, mineLabel, theirsLabel);
+}
+
 void addPick(std::vector<MergePick>& picks, MergePick pick) {
     auto at = picks.end();
     for (auto it = picks.begin(); it != picks.end(); ++it) {

@@ -1,7 +1,11 @@
 // codetools_agent: does codetools' work on a Linux or Mac host (docs/remote-host-plan.md). codetools starts it over ssh or wsl.exe and speaks to it
 // on stdin and stdout (remote/link.h). It runs as the user, opens no port, and ends, with everything it started, when its input does.
+#include "ask.h"
+#include "folder.h"
+#include "gitwatch.h"
 #include "jobs.h"
 #include "push.h"
+#include "watch.h"
 
 #include <remote/agent.h>
 #include <remote/link.h>
@@ -10,6 +14,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <optional>
@@ -48,6 +53,9 @@ bool writeAll(const char* data, std::size_t size) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (const char* socket = std::getenv(agent::kAskVariable)) {
+        return agent::askForThem(socket, argc > 1 ? argv[1] : "");   // git or ssh started it
+    }
     if (argc != 2 || std::string(argv[1]) != "--stdio") {
         std::fprintf(stderr, "codetools starts this program on a host by itself.\n");
         return 2;
@@ -82,7 +90,12 @@ int main(int argc, char** argv) {
         }
         const bool process = message.type == "process";
         const bool push = message.type == "push";
-        if (!process && !push && message.type != "tools") {
+        const bool terminal = message.type == "terminal";
+        const bool folder = message.type == "folder";
+        const bool browse = message.type == "browse";
+        const bool watch = message.type == "watch";
+        const bool gitWatch = message.type == "gitwatch";
+        if (!process && !push && !terminal && !folder && !browse && !watch && !gitWatch && message.type != "tools") {
             return true;   // for a job that has ended
         }
         link->open(message.channel);
@@ -95,11 +108,27 @@ int main(int argc, char** argv) {
             jobs[message.channel] = std::make_unique<agent::PushJob>(*link, message);
             return true;
         }
+        if (terminal) {
+            jobs[message.channel] = std::make_unique<agent::TerminalJob>(*link, message);
+            return true;
+        }
+        if (browse) {
+            jobs[message.channel] = std::make_unique<agent::BrowseJob>(*link, message);
+            return true;
+        }
+        if (gitWatch) {
+            jobs[message.channel] = std::make_unique<agent::GitWatchJob>(*link, message);
+            return true;
+        }
         if (!env) {
             env = agent::loginEnvironment();
         }
-        if (process) {
-            jobs[message.channel] = std::make_unique<agent::ProcessJob>(*link, message, *env);
+        if (folder) {
+            jobs[message.channel] = std::make_unique<agent::FolderJob>(*link, message, *env);
+        } else if (watch) {
+            jobs[message.channel] = std::make_unique<agent::WatchJob>(*link, message, *env);
+        } else if (process) {
+            jobs[message.channel] = std::make_unique<agent::ProcessJob>(*link, message, *env, argv[0]);
         } else {
             jobs[message.channel] = std::make_unique<agent::ToolsJob>(*link, message, *env);
         }

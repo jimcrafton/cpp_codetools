@@ -40,8 +40,9 @@ JSON5_CLASS(codetools::LaunchSettings, target, args, cwd, env, hostFiles)
 JSON5_CLASS(codetools::SharedState, docks, tabs, buildPreset, buildTarget, launch)
 JSON5_CLASS(codetools::DiagramViewState, path, zoom, scrollX, scrollY)
 JSON5_CLASS(codetools::AllowedCommand, profile, command)
+JSON5_CLASS(codetools::HostFolderState, host, path, large)
 JSON5_CLASS(codetools::PrivateState, folder, mcpApprovedFiles, mcpApprovedDumps, mcpApprovedReads, claudeAlwaysAllow, claudeAlwaysAllowCommands, outsideTabs, debugExe,
-            debugArgs, debugCwd, debugSymbols, diagramViews, gitTrusted, hosts, hostWork)
+            debugArgs, debugCwd, debugSymbols, diagramViews, gitTrusted, hosts, hostWork, hostFolder)
 JSON5_CLASS(codetools::OldSession, docks, debugExe, debugArgs, debugCwd, debugSymbols, buildPreset, buildTarget, mcpApprovedFiles,
             mcpApprovedDumps, mcpApprovedReads)
 

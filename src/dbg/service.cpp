@@ -191,6 +191,7 @@ struct Ctx {
     const json5::value& args;
     const std::vector<std::filesystem::path>& launchRoots;
     bool refuseAllLaunches;
+    PolicyLevel policy;
 
     // `file` may be launched or read: under a root, or anywhere when there are none (and launches aren't refused).
     bool allowed(const std::filesystem::path& file) const { return !refuseAllLaunches && (launchRoots.empty() || underAny(file, launchRoots)); }
@@ -232,6 +233,15 @@ void ok(Ctx& c) {
 void fail(Ctx& c, const std::string& message) {
     putBool(c.b, "ok", false);
     putStr(c.b, "error", message);
+}
+
+// An expression that could run a command where the program is needs what debug_execute needs.
+bool mayEvaluate(Ctx& c) {
+    if (c.policy >= PolicyLevel::Full || !c.s.expressionsRunCode()) {
+        return true;
+    }
+    fail(c, "this debugger's expressions can call functions of the program, and so run commands on its computer: that needs the full policy. debug_locals (with depth) and debug_read_memory work");
+    return false;
 }
 
 using Handler = std::function<void(Ctx&)>;
@@ -516,6 +526,9 @@ std::vector<Entry> buildTable() {
             if (spec.line == 0) {
                 return fail(c, "'line' must be positive");
             }
+            if (!spec.condition.empty() && !mayEvaluate(c)) {
+                return;
+            }
             uint32_t id = 0;
             Result r = c.s.addBreakpoint(spec, &id);
             if (!r.ok) {
@@ -616,6 +629,9 @@ std::vector<Entry> buildTable() {
     add("debug_children", "Members/elements of an expression (use a variable's 'expression' from debug_locals).",
         {{"expression", "string", "Expression"}, {"maxChildren", "integer", "Cap (default 50, max 200)"}}, {"expression"}, RO, false,
         [](Ctx& c) {
+            if (!mayEvaluate(c)) {
+                return;
+            }
             size_t cap = static_cast<size_t>(std::clamp<int64_t>(c.integer("maxChildren", 50), 1, 200));
             std::vector<Variable> kids;
             Result r = c.s.children(c.str("expression"), kids, cap);
@@ -635,6 +651,9 @@ std::vector<Entry> buildTable() {
         });
     add("debug_evaluate", "Evaluate a C++ expression in the selected frame (C++ syntax in a bob frame too: self->size.w).", {{"expression", "string", "C++ expression"}},
         {"expression"}, STD, false, [](Ctx& c) {
+            if (!mayEvaluate(c)) {
+                return;
+            }
             EvalResult e = c.s.evaluate(c.str("expression"));
             if (!e.ok) {
                 return fail(c, e.error);
@@ -972,7 +991,7 @@ JsonReply DebugService::call(const std::string& name, const json5::value& args) 
             roots = launchRoots_;
             refuseAll = refuseAllLaunches_;
         }
-        Ctx ctx{session_, b, args, roots, refuseAll};
+        Ctx ctx{session_, b, args, roots, refuseAll, policy_.load()};
         if (entry->versioned && ctx.has("ifVersion")) {
             Snapshot cur = session_.snapshot();
             if (static_cast<uint64_t>(ctx.integer("ifVersion", 0)) != cur.version) {

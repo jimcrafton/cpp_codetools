@@ -144,6 +144,11 @@ endfunction()
 
 # Every executable that links libclang::libclang needs libclang.dll next to it at runtime
 # (a plain IMPORTED SHARED target doesn't do this automatically on Windows).
+file(GLOB CPPCODETOOLS_CLANG_HEADERS "${CPPCODETOOLS_LLVM_ROOT}/lib/clang/*/include")
+if(NOT EXISTS "${CPPCODETOOLS_CLANG_HEADERS}/stddef.h")
+    message(FATAL_ERROR "clang's own headers (lib/clang/<version>/include) not found under CPPCODETOOLS_LLVM_ROOT='${CPPCODETOOLS_LLVM_ROOT}'")
+endif()
+
 function(cpptools_copy_libclang_dll target)
     cpptools_runtime_copy(${target} libclang "${CPPCODETOOLS_LIBCLANG_DLL}" "")
 endfunction()
@@ -498,6 +503,8 @@ add_library(cppdebug STATIC
     src/dbg/dapsession.cpp
     src/dbg/dapreader.cpp
     include/dbg/dapsession.h
+    src/dbg/switchsession.cpp
+    include/dbg/switchsession.h
     include/dbg/dapreader.h
     include/dbg/dappipe.h
     src/dbg/bobruntime.cpp
@@ -754,10 +761,27 @@ add_library(remote STATIC
     src/remote/agent.cpp
     src/remote/work.cpp
     src/remote/push.cpp
+    src/remote/folder.cpp
+    src/remote/copy.cpp
+    src/remote/savegate.cpp
+    src/remote/git.cpp
+    include/remote/copy.h
+    include/remote/savegate.h
+    include/remote/git.h
+    include/remote/folder.h
     src/remote/elf.cpp
     src/remote/process.cpp
     src/remote/debugpipe.cpp
+    src/remote/terminal.cpp
+    include/remote/terminal.h
+    src/remote/cores.cpp
+    include/remote/cores.h
+    src/remote/debuggers.cpp
+    include/remote/debuggers.h
     include/remote/debugpipe.h
+    src/remote/headers.cpp
+    src/remote/hostfiles.h
+    include/remote/headers.h
     src/remote/cmakebackend.cpp
     include/remote/cmakebackend.h
     include/remote/process.h
@@ -770,7 +794,7 @@ add_library(remote STATIC
     include/remote/link.h
     include/remote/agent.h)
 target_include_directories(remote PUBLIC include)
-target_link_libraries(remote PUBLIC cppbuild mcp PRIVATE git paths cmakemodel)
+target_link_libraries(remote PUBLIC cppbuild cppdebug mcp PRIVATE git paths cmakemodel)
 if(MSVC)
     target_compile_options(remote PRIVATE /utf-8)
 endif()
@@ -1069,6 +1093,8 @@ add_executable(codetools
     ide/OutputController.cpp
     ide/Askpass.cpp
     ide/remote/HostsController.cpp
+    ide/remote/HostConflictController.cpp
+    ide/remote/HostFolderController.cpp
     ide/remote/HostWorkController.cpp
     ide/profile/CallBands.cpp
     ide/profile/CodeMapCanvas.cpp
@@ -1089,6 +1115,8 @@ add_executable(codetools
     ide/profile/ProfileTimeline.cpp
     ide/profile/ProfileView.cpp
     ide/profile/ProfilingBuild.cpp
+    ide/remote/HostTerminalSource.cpp
+    ide/remote/HostTerminalSource.h
     ide/profile/ProgramUsageController.cpp
     ide/profile/ProgramUsageModel.cpp
     ide/profile/ProgramUsagePanel.cpp
@@ -1120,6 +1148,7 @@ add_executable(codetools
     ide/git/DiffView.cpp
     ide/git/HistoryController.cpp
     ide/git/MergeController.cpp
+    ide/git/MergeFile.cpp
     ide/git/MergeResultModel.cpp
     ide/git/MergeView.cpp
     ide/git/HistoryModel.cpp
@@ -1168,6 +1197,7 @@ add_executable(codetools
     ide/terminal/TerminalKeys.cpp
     ide/terminal/TerminalLinks.cpp
     ide/terminal/TerminalModel.cpp
+    ide/terminal/TerminalSource.h
     ide/terminal/TerminalPainter.cpp
     ide/terminal/TerminalPalette.cpp
     ide/terminal/TerminalPanel.cpp
@@ -1199,6 +1229,8 @@ if(CPPTOOLS_GUI_AUTOMATION)
     target_compile_definitions(codetools PRIVATE CPPTOOLS_GUI_AUTOMATION)
 endif()
 cpptools_copy_libclang_dll(codetools)
+# clang's own headers (stddef.h, the intrinsics), for code that is built on a host: libclang can't read gcc's.
+cpptools_runtime_copy(codetools clang_headers "${CPPCODETOOLS_CLANG_HEADERS}" clang/include)
 cppdebug_copy_dbgeng(codetools)
 cpptools_copy_resources(codetools editor "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls/Resources")
 cpptools_copy_resources(codetools ide "${CMAKE_CURRENT_SOURCE_DIR}/ide/Resources")

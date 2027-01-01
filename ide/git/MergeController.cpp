@@ -7,6 +7,7 @@
 #include "GitController.h"
 #include "GitDiffController.h"
 #include "GitModel.h"
+#include "MergeFile.h"
 #include "MergeResultModel.h"
 
 #include <CppEditor.h>
@@ -37,63 +38,6 @@ namespace codetools
         std::string counted(std::size_t count, const std::string& one, const std::string& several)
         {
             return std::to_string(count) + " " + (count == 1 ? one : several);
-        }
-
-        std::wstring withoutReturns(std::wstring text)
-        {
-            std::size_t at = 0;
-            while ((at = text.find(L"\r\n", at)) != std::wstring::npos)
-            {
-                text.erase(at, 1);
-            }
-            return text;
-        }
-
-        // With the line ends most of `like` has.
-        std::wstring withEndsOf(const std::wstring& text, const std::wstring& like)
-        {
-            std::size_t returns = 0;
-            std::size_t ends = 0;
-            for (std::size_t i = 0; i < like.size(); ++i)
-            {
-                ends += like[i] == L'\n' ? 1 : 0;
-                returns += like[i] == L'\n' && i > 0 && like[i - 1] == L'\r' ? 1 : 0;
-            }
-            if (returns * 2 <= ends)
-            {
-                return text;
-            }
-            std::wstring out;
-            for (const wchar_t c : text)
-            {
-                out += c == L'\n' ? L"\r\n" : std::wstring(1, c);
-            }
-            return out;
-        }
-
-        // What makes `now` into `wanted`, and no more than that: the caret and the undo step stay small.
-        CodeToolsVsix::TextEdit editBetween(const std::wstring& now, const std::wstring& wanted)
-        {
-            const std::size_t least = now.size() < wanted.size() ? now.size() : wanted.size();
-            std::size_t start = 0;
-            while (start < least && now[start] == wanted[start])
-            {
-                ++start;
-            }
-            while (start > 0 && now[start - 1] != L'\n')
-            {
-                --start;   // whole lines: not inside of a line end or a character
-            }
-            std::size_t end = 0;
-            while (end < least - start && now[now.size() - 1 - end] == wanted[wanted.size() - 1 - end])
-            {
-                ++end;
-            }
-            while (end > 0 && now[now.size() - end - 1] != L'\n')
-            {
-                --end;
-            }
-            return { start, now.size() - start - end, wanted.substr(start, wanted.size() - start - end) };
         }
 
         std::string utf8Lines(const git::Lines& lines, std::size_t from = 0, std::size_t to = static_cast<std::size_t>(-1))
@@ -199,14 +143,7 @@ namespace codetools
 
     std::optional<std::wstring> MergeController::textNow(const std::string& relative, bool open) const
     {
-        const std::wstring path = newui::utf8ToWide(absolute(relative));
-        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
-        const auto* editor = dynamic_cast<CppEditor*>(open ? tabs.openInBackground(path, DocumentType::CppSource) : tabs.bufferFor(path));
-        if (editor == nullptr)
-        {
-            return std::nullopt;
-        }
-        return withoutReturns(editor->snapshot().text);
+        return mergefile::textNow(context_->documents->tabs(), newui::utf8ToWide(absolute(relative)), open);
     }
 
     void MergeController::open(const std::string& relative)
@@ -343,42 +280,11 @@ namespace codetools
     bool MergeController::save(MergeView& view)
     {
         const std::string relative = view.relative();
-        const std::wstring path = newui::utf8ToWide(absolute(relative));
-        CodeToolsVsix::DocumentTabs& tabs = context_->documents->tabs();
-        if (view.data() == nullptr || dynamic_cast<CppEditor*>(tabs.openInBackground(path, DocumentType::CppSource)) == nullptr)
-        {
-            git_->say("The file can't be written: it can't be opened as text");
-            return false;
-        }
-        const auto find = [&]() { return dynamic_cast<CppEditor*>(tabs.bufferFor(path)); };
-        const auto differs = [&]() {
-            const std::optional<std::wstring> now = textNow(relative, false);
-            return now && *now != view.current() && *now != view.savedText();
-        };
-        if (differs() &&
-            newui::Dialog::showMessageBox(context_->frame->frameHandle(),
-                relative + " was changed outside of the merge editor since it was opened here.\n\nReplace that with this result? Undo in the file's own tab brings it back.",
-                "Merge", newui::MessageBoxButtons::YesNo, newui::MessageBoxIcon::Warning) != newui::DialogResult::Yes)
+        if (!mergefile::write(*context_, view, newui::utf8ToWide(absolute(relative)), view.current(), [this, &view, relative]() { return viewOf(relative) == &view; },
+                              [this](const std::string& text) { git_->say(text); }))
         {
             return false;
         }
-        CppEditor* editor = find();   // the box runs the window's messages
-        if (editor == nullptr || viewOf(relative) != &view)
-        {
-            return false;
-        }
-        const CodeToolsVsix::DocumentSnapshot now = editor->snapshot();
-        const std::wstring wanted = withEndsOf(view.savedText(), now.text);
-        if (wanted != now.text && editor->applyEdits(now.version, { editBetween(now.text, wanted) }) != CodeToolsVsix::EditStatus::Ok)
-        {
-            git_->say("The file can't be written: its text can't be edited");
-            return false;
-        }
-        if (!context_->documents->saveFile(path))
-        {
-            return false;   // it said why
-        }
-        view.saved(textNow(relative, false).value_or(view.savedText()));
         const std::size_t open = view.result().openCount();
         git_->say(open > 0 ? "Saved " + relative + ", with markers around " + (open == 1 ? "the conflict that is" : "the " + std::to_string(open) + " conflicts that are") + " still open"
                            : "Saved " + relative);
@@ -510,6 +416,10 @@ namespace codetools
                 continue;
             }
             const std::string relative = view->relative();
+            if (viewOf(relative) != view)
+            {
+                continue;   // a host's file (HostConflictController)
+            }
             const bool conflicted = std::find(files.begin(), files.end(), relative) != files.end();
             staged_ = relative == staged_ && !conflicted ? std::string() : staged_;
             if (view->isChanged())

@@ -114,6 +114,9 @@ Only what you changed needs to be there:
 | `performance.readingsPerSecond` | `4` | How often the Performance panel measures, 1 to 10. From the next start |
 | `performance.longestProfileMinutes` | `5` | Debug > Profile stops recording after this, 1 to 60 |
 | `performance.heatInEditors` | `true` | While a profile is open, shows in the margin what lines and loops cost |
+| `remote.copies` | Empty | Where copies of folders on hosts go. Empty: `%LOCALAPPDATA%\codetools\hosts` |
+| `remote.coreDumps` | `false` | A program run on a host without the debugger may leave a core dump when it crashes |
+| `remote.programsInTerminal` | `true` | A program on a host runs in the Terminal panel, where you can type to it. `false`: its output goes to Output or the Debug console |
 | `terminal.profiles` | The three shells | `Name = command line`, separated by `;` |
 | `mcp.policy` | `"standard"` | Or `"read-only"`, `"full"` |
 | `claude.maxTurns` | `40` | Steps Claude may take for one prompt |

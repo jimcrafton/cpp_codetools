@@ -28,8 +28,9 @@ namespace codetools
     // F5, Ctrl+F5 and Shift+F5: builds the selected target, then debugs it or runs it with its output in the Output panel's
     // Program tab. In a folder without CMake (or after --debug-exe) the "Start Debugging..." dialog's last program instead.
     // The Products tab starts, builds and sets up one product the same way, whatever target is selected.
-    // Run on Host sends the target's program to the connected host and runs it there.
-    // profile() is Ctrl+F5 with a program that waits before its first instruction (ProfileController).
+    // Run on Host sends the target's program to the connected host and runs it there. A program for Linux, built here or on the host, is started there by
+    // F5 and Ctrl+F5 too; a script can't do that.
+    // profile() is Ctrl+F5 with a program that waits before its first instruction (ProfileController); only on this computer.
     // Only these commands, the Products tab, a script's startDebugging and ProfileController start anything. MCP cannot run the commands.
     class RunController : public newui::Controller
     {
@@ -83,30 +84,34 @@ namespace codetools
         struct Pending
         {
             Mode mode = Mode::Debug;
+            bool byUser = true;                    // not a script: it may start something on a host
             std::string target;                    // "all" while the targets are not known yet
             std::optional<std::size_t> firstLine;  // build::Status::firstLine of the build waited for
             std::optional<dbg::LaunchOptions> once;   // Start Debugging...'s, instead of the target's launch settings
         };
 
         // `product`: that target; "" for the selected one.
-        void begin(Mode mode, const std::string& product = {});
+        void begin(Mode mode, const std::string& product = {}, bool byUser = true);
         void runProduct(const std::string& target, CodeToolsVsix::ProductAction action);
         // Start Debugging...: what it opens with, and what it was left with.
         bool fillLaunch(DebuggerController::LaunchRequest& request) const;
         void launchOnce(const DebuggerController::LaunchRequest& request);
         // Builds `target` ("all" while the targets are not known yet), then starts it.
-        void beginTarget(Mode mode, const std::string& target, std::optional<dbg::LaunchOptions> once = std::nullopt);
+        void beginTarget(Mode mode, const std::string& target, std::optional<dbg::LaunchOptions> once = std::nullopt, bool byUser = true);
+        // Says why nothing can be started on the host now.
+        bool hostReady();
         // Ends what is debugged and starts it again: built first if it was then.
         void restart();
         void beginLaunchChoice(Mode mode);
         void buildFinished(const build::Status& status);
-        void launch(Mode mode, const LaunchPlan& plan, const std::string& target);
+        void launch(Mode mode, const LaunchPlan& plan, const std::string& target, bool byUser = true);
         void runProgram(const LaunchPlan& plan, bool suspended = false);
         void programStarted();
         // The Performance panel is what the user looks at, where Output would cover it.
         bool watchingUsage() const;
         void programEnded();   // says so, unless that was done
-        void runOnHost(const LaunchPlan& plan, const std::string& target);
+        void runOnHost(Mode mode, const LaunchPlan& plan, const std::string& target);
+        void runBuiltThere(Mode mode, const build::TargetInfo& target);
         // A bob uefi target: under QEMU with OVMF, or why not.
         void runUefi(Mode mode, const std::string& target);
         bool bobFolder() const;

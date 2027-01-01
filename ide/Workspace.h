@@ -62,6 +62,14 @@ namespace codetools
         double scrollY = 0.0;
     };
 
+    // The folder is a copy of one on a host, which the user said codetools may save into (HostFolderController).
+    struct HostFolderState
+    {
+        std::string host;     // remote::Host::shown(); empty: it isn't
+        std::string path;     // there
+        bool large = false;   // copied although it is above the limits
+    };
+
     struct PrivateState
     {
         static constexpr std::size_t kMaxDiagramViews = 200;   // the most recently changed are kept
@@ -81,6 +89,7 @@ namespace codetools
         bool gitTrusted = false;   // the repository's filters may run for what the IDE reads by itself
         std::vector<std::string> hosts;   // the user connected the folder to them (remote::Host::shown())
         std::string hostWork;             // the name of its work folder on a host: this computer's own, so two don't overwrite each other
+        HostFolderState hostFolder;
     };
 
     class Workspace

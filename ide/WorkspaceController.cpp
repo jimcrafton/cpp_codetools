@@ -200,6 +200,18 @@ namespace codetools
         return private_.hostWork;
     }
 
+    void WorkspaceController::setHostFolder(const HostFolderState& state)
+    {
+        private_.hostFolder = state;
+        save();
+    }
+
+    HostFolderState WorkspaceController::hostFolderOf(const std::filesystem::path& folder) const
+    {
+        std::vector<std::string> unused;   // said again when the folder opens
+        return Workspace(folder, privateRoot_).loadPrivate(unused).hostFolder;
+    }
+
     std::string WorkspaceController::diagramKey(const std::wstring& path) const
     {
         if (!workspace_ || path.empty())

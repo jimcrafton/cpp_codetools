@@ -686,9 +686,9 @@ Linux with the same steps. Design, security, risks and decisions: `remote-host-p
 | RH-1 Agent | `codetools_agent`: messages, install and version check, what the host has | Built 2026-12-30 for Linux x86_64, unit and GUI tests pass |
 | RH-2 Push | Push to Host sends what differs; Run on Host runs a Linux program built here (bob's too) | Built 2026-12-30, unit and GUI tests pass |
 | RH-3 Build | Build on the host with the same presets; problems and Cancel work as here | Built 2026-12-30 for CMake, unit and GUI tests pass |
-| RH-4 Run and debug | F5 and Ctrl+F5 on the host, through DAP | Started 2026-12-30: `dbg::DapSession` debugs with lldb-dap 20/23 and gdb 15 on a host (tests only); not in the IDE yet |
-| RH-5 Linux-aware editing | The host's headers and compile commands, so Linux code has no false errors | Not built |
-| RH-6 Remote folders | Files, git, index and search on the host: a separate decision | Not built |
+| RH-4 Run and debug | F5 and Ctrl+F5 on the host, through DAP | Built 2026-12-30: F5 and Ctrl+F5 start what was built on the host, and Linux programs built here; unit and GUI tests pass. Programs there are typed to in the Terminal panel. Core dumps there open at the crash (Debug > Open Core Dump on Host) |
+| RH-5 Linux-aware editing | The host's headers and compile commands, so Linux code has no false errors | Built 2026-12-31 for Linux hosts, unit and GUI tests pass |
+| RH-6 Remote folders | Open a folder that lives on the host, with a synced copy here | Designed and approved 2026-12-31 (`remote-host-plan.md`); the agent's part (RH-6a), opening, saving and merging (RH-6b), changes made on the host (RH-6c) building and debugging there (RH-6d) and git there (RH-6e) are built |
 
 RH-0 to RH-3, in order, give the first useful result.
 

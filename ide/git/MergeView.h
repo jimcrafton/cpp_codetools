@@ -89,6 +89,9 @@ namespace codetools
         // The file's text, as last read or written.
         const std::wstring& current() const { return current_; }
 
+        // For a file that isn't git's: what the button says that saves and settles it, and whether Claude can be asked.
+        void setPurpose(const std::string& button, bool ask);
+
         // What there is to say instead of how far it is, and the button to go on with; until something changes. Empty: none.
         void setNext(const std::string& text, const std::string& button);
         bool hasNext() const { return !next_.empty(); }
@@ -176,6 +179,8 @@ namespace codetools
         std::vector<std::size_t> conflicts_;   // the parts that are
         std::string next_;
         std::string nextButton_;
+        std::string stageText_ = "Save and Stage";
+        bool offersClaude_ = true;
         std::size_t waiting_ = kNoPart;
         std::size_t shownCurrent_ = kNoPart;
         std::size_t shownLines_ = 0;           // of the result, when its marks were set

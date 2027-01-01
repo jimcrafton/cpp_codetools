@@ -190,6 +190,7 @@ TEST(WorkspaceFiles, ThePrivateFileIsOnlyUsedForItsOwnFolder) {
     PrivateState state;
     state.mcpApprovedReads = {"C:/x.txt"};
     state.claudeAlwaysAllow = "build";
+    state.hostFolder = {"ssh me@devbox", "/home/me/project", true};
     state.claudeAlwaysAllowCommands = {{"Command Prompt", "cmake --build \"out dir\""}};
     ASSERT_TRUE(t.workspace().savePrivate(state));
     EXPECT_FALSE(fs::exists(t.project() / ".codetools")) << "nothing of it in the folder";
@@ -200,7 +201,10 @@ TEST(WorkspaceFiles, ThePrivateFileIsOnlyUsedForItsOwnFolder) {
     const Workspace other(t.root, t.privates());
     fs::create_directories(other.privateFile().parent_path());
     fs::copy_file(t.workspace().privateFile(), other.privateFile());
+    EXPECT_EQ(t.workspace().loadPrivate(notes).hostFolder.path, "/home/me/project");
+    EXPECT_TRUE(t.workspace().loadPrivate(notes).hostFolder.large);
     const PrivateState others = other.loadPrivate(notes);
+    EXPECT_EQ(others.hostFolder.host, "") << "or a folder could name a host's to write into";
     EXPECT_EQ(others.claudeAlwaysAllow, "");
     EXPECT_TRUE(others.claudeAlwaysAllowCommands.empty());
     EXPECT_EQ(notes.size(), 1u);

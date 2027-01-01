@@ -2,6 +2,7 @@
 // that isn't there is skipped. With CODETOOLS_DAP_RECORD=<folder> the scenarios are recorded, for test_dap_session.cpp: unittests/fixtures/dap/README.md.
 #include "dapscenarios.h"
 #include "remotehost.h"
+#include "remotescreen.h"
 
 #include <dbg/dapreader.h>
 #include <remote/debugpipe.h>
@@ -63,6 +64,7 @@ protected:
         // The same folder each time, for the recordings.
         wsl("mkdir -p " + std::string(kFolder) + " && cd " + kFolder + " && cp '" + source + "/target.cpp' . && c++ -g -O0 -pthread -o target target.cpp && cp target 'a copy'");
         built_ = wsl("test -x " + std::string(kFolder) + "/target && echo yes") == "yes";
+        wsl("cd " + std::string(kFolder) + " && sh '" + source + "/make_cores.sh'");
     }
     static void TearDownTestSuite() {
         delete host_;
@@ -144,6 +146,26 @@ TEST_P(RemoteDebug, Scenarios) {
         if (HasFatalFailure()) {
             ADD_FAILURE() << session.console();
             return;
+        }
+    }
+}
+
+TEST_P(RemoteDebug, ACoresCrashedThreadIsShownFirst) {
+    DapSession session(options());
+    LaunchOptions launch;
+    launch.core = std::string(kFolder) + "/many core";
+    ASSERT_TRUE(session.launch(launch).ok);
+    const Snapshot s = session.waitForStop();
+    ASSERT_EQ(s.state, SessionState::Paused) << say(s);
+    EXPECT_EQ(s.stops, 1u);
+    EXPECT_EQ(s.stack.at(0).function.rfind("crash", 0), 0u) << s.stack.at(0).function;
+    std::vector<ThreadInfo> threads;
+    ASSERT_TRUE(session.threads(threads).ok);
+    ASSERT_EQ(threads.size(), 3u);
+    for (const ThreadInfo& thread : threads) {
+        if (!thread.current) {
+            ASSERT_TRUE(session.selectThread(thread.engineId).ok);
+            EXPECT_NE(session.snapshot().stack.at(0).function.rfind("crash", 0), 0u);
         }
     }
 }
@@ -250,6 +272,135 @@ TEST_P(RemoteDebug, ADebuggerThatIsMissingOrDiesSaysSo) {
     s = session.snapshot();
     EXPECT_EQ(s.state, SessionState::Exited);
     EXPECT_EQ(s.error.rfind("the debugger ended", 0), 0u) << s.error;
+}
+
+// A program in a terminal: compiled once, and lldb-dap's helper there needs the same variables as lldb-dap.
+class RemoteDebugTerminal : public RemoteDebug {
+protected:
+    void SetUp() override {
+        RemoteDebug::SetUp();
+        if (IsSkipped() || HasFatalFailure()) {
+            return;
+        }
+        const std::string source = wsl("wslpath -u '" + std::filesystem::path(DAP_FIXTURES).generic_string() + "'");
+        ASSERT_EQ(wsl("cd " + std::string(kFolder) + " && cp '" + source + "/asks.cpp' . && { test asks -nt asks.cpp || c++ -g -O0 -o asks asks.cpp; } && echo yes"), "yes");
+        launch_.exe = std::string(kFolder) + "/asks";
+        launch_.cwd = kFolder;
+        for (const auto& [name, value] : environment_) {
+            launch_.environment.push_back(name + "=" + value);
+        }
+        launch_.environment.push_back("PATH=/usr/bin:/bin");
+        launch_.environment.push_back("TERM=xterm-256color");
+        std::ifstream in(DAP_FIXTURES "/asks.cpp");
+        std::string line;
+        for (std::uint32_t number = 1; std::getline(in, line); ++number) {
+            hello_ = line.find("MARK_HELLO") != std::string::npos ? number : hello_;
+        }
+    }
+    DapSession::Options with(const Screen& screen) {
+        DapSession::Options out = options();
+        out.terminal = screen.terminal;
+        return out;
+    }
+    // Launched, and past the program's start.
+    void start(DapSession& session, Screen& screen) {
+        const Result launched = session.launch(launch_);
+        ASSERT_TRUE(launched.ok) << launched.error;
+        const Snapshot s = session.waitForStop();
+        ASSERT_EQ(s.state, SessionState::Paused) << say(s) << session.console() << screen.text;
+        EXPECT_EQ(s.stop.kind, StopKind::InitialBreak) << say(s);
+        EXPECT_TRUE(s.processId.has_value());
+        ASSERT_TRUE(session.resume().ok);
+        ASSERT_TRUE(screen.has("Your name? ")) << say(session.snapshot()) << session.console() << screen.text;
+    }
+    static Snapshot stop(DapSession& session) {
+        for (int i = 0; i < 400 && session.snapshot().state == SessionState::Running; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        return session.snapshot();
+    }
+    LaunchOptions launch_;
+    std::uint32_t hello_ = 0;
+};
+
+INSTANTIATE_TEST_SUITE_P(Debuggers, RemoteDebugTerminal, testing::Values("lldb-23", "lldb-20", "gdb"), nameOf);
+
+TEST_P(RemoteDebugTerminal, TheProgramIsTypedTo) {
+    Screen screen(host_->agent);
+    DapSession session(with(screen));
+    ASSERT_TRUE(session.addBreakpoint(launch_.cwd / "asks.cpp", hello_).ok);
+    ASSERT_NO_FATAL_FAILURE(start(session, screen));
+    EXPECT_TRUE(screen.has("terminals 111, 100 x 25, xterm-256color")) << screen.text;
+    screen.terminal->type("Zo\xC3\xAB\r");
+    Snapshot s = stop(session);
+    ASSERT_EQ(s.state, SessionState::Paused) << say(s);
+    EXPECT_EQ(s.stop.kind, StopKind::Breakpoint);
+    EXPECT_EQ(s.current.line, hello_);
+    std::vector<Variable> locals;
+    EXPECT_TRUE(session.locals(locals).ok);
+    ASSERT_TRUE(session.resume().ok);
+    s = stop(session);
+    EXPECT_EQ(s.state, SessionState::Exited) << say(s);
+    EXPECT_EQ(s.exitCode.value_or(0), 5u);
+    EXPECT_EQ(s.error, "");
+    EXPECT_EQ(screen.end().value_or(-1), 5);
+    EXPECT_TRUE(screen.has("Hello, Zo\xC3\xAB.")) << screen.text;
+    EXPECT_EQ(session.console().find("Hello, "), std::string::npos) << session.console();
+}
+
+TEST_P(RemoteDebugTerminal, CtrlCStopsItInTheDebugger) {
+    Screen screen(host_->agent);
+    DapSession session(with(screen));
+    ASSERT_NO_FATAL_FAILURE(start(session, screen));
+    screen.terminal->type("\x03");
+    Snapshot s = stop(session);
+    ASSERT_EQ(s.state, SessionState::Paused) << say(s) << screen.text;
+    EXPECT_NE(s.stop.text.find("SIGINT"), std::string::npos) << say(s);
+    ASSERT_TRUE(session.resume().ok);
+    screen.terminal->type("again\r");
+    EXPECT_TRUE(screen.has("Hello, again.")) << screen.text;
+    EXPECT_EQ(stop(session).state, SessionState::Exited);
+}
+
+TEST_P(RemoteDebugTerminal, StoppingTheDebuggerOrClosingTheTerminalLeavesNothing) {
+    {
+        Screen screen(host_->agent);
+        DapSession session(with(screen));
+        ASSERT_NO_FATAL_FAILURE(start(session, screen));
+        session.terminate();
+        EXPECT_TRUE(screen.end().has_value());
+        EXPECT_FALSE(screen.terminal->running());
+        EXPECT_EQ(running("^" + std::string(kFolder) + "/[a]sks"), "");
+    }
+    Screen screen(host_->agent);
+    DapSession session(with(screen));
+    ASSERT_NO_FATAL_FAILURE(start(session, screen));
+    screen.terminal->close();
+    EXPECT_EQ(screen.end().value_or(0), build::Process::kKilledExitCode);
+    const Snapshot s = stop(session);
+    EXPECT_EQ(s.state, SessionState::Exited) << say(s);
+    EXPECT_EQ(running("^" + std::string(kFolder) + "/[a]sks"), "");
+}
+
+TEST_P(RemoteDebugTerminal, WithoutATerminalToBeHadTheLaunchFails) {
+    Screen screen(host_->agent);
+    screen.terminal->close();
+    DapSession session(with(screen));
+    ASSERT_TRUE(session.launch(launch_).ok);
+    const Snapshot s = session.waitForStop();
+    EXPECT_EQ(s.state, SessionState::Exited);
+    EXPECT_NE(s.error, "");
+}
+
+TEST_P(RemoteDebugTerminal, AProgramThatCanNotStartEndsTheTerminalToo) {
+    Screen screen(host_->agent);
+    DapSession session(with(screen));
+    launch_.exe = std::string(kFolder) + "/nosuch";
+    ASSERT_TRUE(session.launch(launch_).ok);
+    const Snapshot s = session.waitForStop();
+    EXPECT_EQ(s.state, SessionState::Exited);
+    EXPECT_NE(s.error, "");
+    EXPECT_TRUE(screen.end().has_value());
 }
 
 // The pipe to a debugger on this computer: wsl.exe is one, as far as it knows.

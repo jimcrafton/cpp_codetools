@@ -132,6 +132,25 @@ TEST(DocumentTabs, ATabHasItsFilesIconAndGitsBeforeItOnlyInARepository) {
     EXPECT_EQ(names(strip->page(0)), "source ");
 }
 
+TEST(DocumentTabs, ANoteIsInTheTitleOfItsFileOnly) {
+    Harness h;
+    h.tabs->open(L"C:\\proj\\a.h", DocumentType::CppSource);
+    h.tabs->open(L"C:\\proj\\b.h", DocumentType::CppSource);
+    const auto titles = [&h]() {
+        std::vector<newui::AutomationItem> items;
+        h.tabs->automationItems(items);
+        std::string text;
+        for (const newui::AutomationItem& item : items) {
+            text += item.kind == "tab" ? item.text + "|" : std::string();
+        }
+        return text;
+    };
+    h.tabs->setTitleNotes({{L"c:/proj/A.h", "not sent yet"}});
+    EXPECT_EQ(titles(), "a.h (not sent yet)|b.h|");
+    h.tabs->setTitleNotes({});
+    EXPECT_EQ(titles(), "a.h|b.h|");
+}
+
 TEST(DocumentTabs, OpeningTheSameFileAgainSelectsItsTabWhateverTheCaseOrSpelling) {
     Harness h;
     NativeEditor* first = h.tabs->open(L"C:\\proj\\a.h", DocumentType::CppSource);

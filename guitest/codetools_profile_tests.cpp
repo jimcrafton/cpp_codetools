@@ -1155,6 +1155,32 @@ TEST(CodetoolsProfileMcp, ClaudeRecordsAndFindsThePlantedLoop) {
     ASSERT_TRUE(app.closeWindow());
 }
 
+// Ctrl+F5 would start it on a host. A profile of it can't be made, and nothing may start there instead.
+TEST(CodetoolsProfileMcp, AProgramForLinuxIsRefused) {
+    if (!fs::exists(collector())) {
+        GTEST_SKIP() << "no VSDiagnostics.exe";
+    }
+    ProfileProject project;
+    std::string elf(64, '\0');   // a header is enough to know it by
+    elf.replace(0, 6, "\x7f" "ELF\x02\x01");
+    elf[16] = 2;
+    elf[18] = 62;
+    project.write("linux.bin", elf);
+    std::ifstream in(project.project() / "CMakeLists.txt");
+    const std::string lists(std::istreambuf_iterator<char>(in), {});
+    project.write("CMakeLists.txt", lists + "\nadd_custom_command(TARGET tiny POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/linux.bin $<TARGET_FILE:tiny>)\n");
+    std::vector<std::string> arguments = project.arguments();
+    const std::string pipe = "\\\\.\\pipe\\codetools-guitest-linux-" + std::to_string(::GetCurrentProcessId());
+    arguments.back() = pipe;
+    guitest::App app(CODETOOLS_EXE, arguments);
+    guitest::McpClient client(pipe);
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.property("toolbar.build.build.configure", "enabled") == "true"; }));
+    const std::string answer = mcp::toJsonText(client.call("profile_start", R"({"target":"tiny","anyway":true})"));
+    EXPECT_NE(answer.find("is a program for Linux, so it can't be profiled"), std::string::npos) << answer << texts(app);
+    EXPECT_TRUE(project.kept(".ctprofile").empty());
+    ASSERT_TRUE(app.closeWindow());
+}
+
 TEST(CodetoolsProfileMcp, AStoredProfileOpensAsATab) {
     ProfileProject project;
     storeProfile(project);

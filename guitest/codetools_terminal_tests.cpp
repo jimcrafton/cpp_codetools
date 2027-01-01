@@ -458,6 +458,35 @@ guitest::DrawnItem stripPart(guitest::App& app, const std::string& kind, const s
 
 } // namespace
 
+// An editor is a window of its own: the keys must leave it.
+TEST_F(TerminalGui, OpenedFromAnEditorItGetsTheKeys) {
+    std::ofstream(root_ / "folder" / "code.cpp", std::ios::binary) << "int kept;\n";
+    guitest::App app(CODETOOLS_EXE, arguments());
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor([&]() {
+        try {
+            app.findRow("explorerTree", "code.cpp");
+            return true;
+        } catch (const std::exception&) {
+            return false;
+        }
+    }));
+    app.doubleClickRow("explorerTree", "code.cpp");
+    ASSERT_TRUE(waitFor([&]() {
+        try {
+            return app.textOf("cppEditorText") == "int kept;\n";
+        } catch (const std::exception&) {
+            return false;
+        }
+    }));
+    app.click("cppEditorText");
+    open(app);
+    ASSERT_FALSE(HasFatalFailure());
+    run(app, L"echo \"$(6*7)-keys\"");
+    EXPECT_TRUE(shows(app, "\n42-keys\n")) << screen(app);
+    EXPECT_EQ(app.textOf("cppEditorText"), "int kept;\n");
+}
+
 TEST_F(TerminalGui, TabsHaveTheirOwnShells) {
     guitest::App app(CODETOOLS_EXE, arguments());
     open(app);

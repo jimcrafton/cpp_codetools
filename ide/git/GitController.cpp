@@ -5,6 +5,7 @@
 #include "../ExplorerController.h"
 #include "../OutputController.h"
 #include "../WorkspaceController.h"
+#include "../remote/HostFolderController.h"
 #include "GitActOptions.h"
 #include "GitModel.h"
 
@@ -13,6 +14,7 @@
 
 #include <git/changes.h>
 #include <paths/paths.h>
+#include <remote/git.h>
 
 #include <newui/controls.h>
 #include <newui/filewatcher.h>
@@ -103,11 +105,12 @@ namespace codetools
     GitController::GitController() = default;
     GitController::~GitController() = default;
 
-    void GitController::bind(IdeContext& context, ExplorerController& explorer, WorkspaceController& workspace)
+    void GitController::bind(IdeContext& context, ExplorerController& explorer, WorkspaceController& workspace, HostFolderController& hostFolder)
     {
         context_ = &context;
         explorer_ = &explorer;
         workspace_ = &workspace;
+        hostFolder_ = &hostFolder;
         loop_ = &newui::RunLoop::current();
         model_ = createOwned<GitModel>();
         askpass_ = createOwned<Askpass>();
@@ -126,8 +129,8 @@ namespace codetools
             context_->commands->invalidate();
             return newui::SyncReturn::Ignored;
         });
-        connect(explorer.onFolderChanged, [this](ExplorerController&, const std::string& folder) {
-            setFolder(folder);
+        connect(hostFolder.onStatusChanged, [this](HostFolderController&) {
+            hostChanged();
             return newui::SyncReturn::Ignored;
         });
         connect(explorer.explorer()->onDiskChanges, [this](ProjectExplorer&, const newui::FileWatcher::Changes&) {
@@ -145,7 +148,10 @@ namespace codetools
         trust.checked = [this]() { return workspace_->gitTrusted(); };
         context.commands->add(userOnly(std::move(trust)));
         context.commands->add(mcpSafe({ "git.refresh", [this]() { refresh(); }, [this]() { return client_ != nullptr; } }));
-        context.commands->add(userOnly({ "git.stop", [this]() { askpass_->stopCommand(); }, [this]() { return !model_->action().empty(); } }));
+        context.commands->add(userOnly({ "git.stop", [this]() {
+            *actStopped_ = true;
+            askpass_->stopCommand();
+        }, [this]() { return !model_->action().empty(); } }));
     }
 
     void GitController::start()
@@ -159,6 +165,10 @@ namespace codetools
     void GitController::shutdown()
     {
         ++repository_;
+        if (actStopped_ != nullptr)
+        {
+            *actStopped_ = true;
+        }
         if (client_ != nullptr)
         {
             client_->stop();
@@ -191,8 +201,30 @@ namespace codetools
         }
     }
 
+    std::string GitController::hostName() const
+    {
+        return there_ ? hostFolder_->hostName() : std::string();
+    }
+
+    void GitController::hostChanged()
+    {
+        if (!there_ || !hostFolder_->isOpen())
+        {
+            return;
+        }
+        if (hostFolder_->agent() != agent_)
+        {
+            setFolder(std::string(folder_));
+            return;
+        }
+        refresh();   // something was sent, or came
+    }
+
     void GitController::setFolder(const std::string& folder)
     {
+        folder_ = folder;
+        there_ = !folder.empty() && hostFolder_->isOpen();
+        agent_ = there_ ? hostFolder_->agent() : nullptr;
         ++repository_;
         if (client_ != nullptr)
         {
@@ -213,6 +245,11 @@ namespace codetools
         onCommittedChanged(*this);
         if (folder.empty())
         {
+            return;
+        }
+        if (there_)
+        {
+            setHostFolder(folder);
             return;
         }
         // On the reading thread: a folder may be slow to look at.
@@ -251,32 +288,83 @@ namespace codetools
         });
     }
 
+    void GitController::setHostFolder(const std::string& folder)
+    {
+        const std::string name = hostFolder_->hostName();
+        if (agent_ == nullptr)
+        {
+            model_->setNone("git runs on " + name + " for this folder: connect first");
+            return;
+        }
+        reader_.add([this, agent = agent_, name, path = hostFolder_->hostPath(), copy = fs::u8path(folder), asked = repository_, loop = loop_]() {
+            const auto runner = std::make_shared<remote::HostGit>(agent);
+            std::string version;
+            std::string unwatched;
+            const git::Found found = git::findRepository(*runner, path, copy, version);
+            std::shared_ptr<git::Client> client;
+            if (found.found)
+            {
+                client = std::make_shared<git::Client>(runner, found.repository);
+                // Before the status is read: what changes after that is told. client's stop() ends it.
+                runner->watch(found.repository, [this, loop]() { loop->post(this, [this]() { refresh(); }); }, unwatched);
+            }
+            loop->post(this, [this, name, asked, version, unwatched, found, client]() {
+                if (asked != repository_)
+                {
+                    return;
+                }
+                if (!version.empty())
+                {
+                    OutputController::append("git: " + version + " on " + name);
+                }
+                if (!unwatched.empty())
+                {
+                    OutputController::append("git: commits and branches made on " + name + " outside codetools are seen later: " + unwatched);
+                }
+                if (client == nullptr)
+                {
+                    opened(found);
+                    return;
+                }
+                use(client);
+            });
+        });
+    }
+
     void GitController::opened(const git::Found& found)
     {
-        if (git_.empty() || !found.found)
+        const bool missing = !there_ && git_.empty();
+        if (missing || !found.found)
         {
             if (!found.problem.empty())
             {
                 OutputController::append("git: not used for this folder: " + found.problem);
             }
-            model_->setNone(git_.empty() ? "Git not found" : found.problem.empty() ? "The folder isn't in a git repository" : found.problem);
+            model_->setNone(missing ? "Git not found" : found.problem.empty() ? "The folder isn't in a git repository" : found.problem);
             return;
         }
         const std::string local = newui::SpecialFolders::localAppData();
         const fs::path empty = (local.empty() ? fs::temp_directory_path() : fs::u8path(local)) / "codetools" / "git-empty";
         try
         {
-            client_ = std::make_shared<git::Client>(git_, found.repository, empty);
+            use(std::make_shared<git::Client>(git_, found.repository, empty));
         }
         catch (const std::exception& e)
         {
             OutputController::append(std::string("git: ") + e.what());
             model_->setNone(e.what());
-            return;
         }
+    }
+
+    void GitController::use(std::shared_ptr<git::Client> client)
+    {
+        client_ = std::move(client);
         client_->setTrusted(workspace_->gitTrusted());
-        model_->setReading(found.repository.root);
-        watch(found.repository);
+        model_->setReading(client_->repository().root);
+        if (!client_->isThere())
+        {
+            watch(client_->repository());
+        }
         readStatus();
     }
 
@@ -520,7 +608,36 @@ namespace codetools
             return false;
         }
         model_->setAction(action.name);
-        const auto options = std::make_shared<git::ActOptions>(actOptions(askpass_->hooks()));
+        actStopped_ = std::make_shared<std::atomic<bool>>(false);
+        if (!there_)
+        {
+            run(std::move(action), std::move(done));
+            return true;
+        }
+        // git there reads the files there. What only the staging area is for doesn't need all of them compared.
+        hostFolder_->sendAll(!action.quiet);
+        actor_.add([this, gate = hostFolder_->gate(), stopped = actStopped_, asked = repository_, loop = loop_, action = std::move(action), done = std::move(done)]() {
+            std::string why;
+            const bool ready = gate->wait(*stopped, why);
+            loop->post(this, [this, asked, ready, why, action, done]() {
+                if (asked == repository_ && ready)
+                {
+                    run(action, done);
+                    return;
+                }
+                if (asked == repository_)
+                {
+                    OutputController::append("git: " + action.name + " wasn't started: " + why);
+                }
+                acted(action, asked == repository_, false, why, done);
+            });
+        });
+        return true;
+    }
+
+    void GitController::run(GitAction action, std::function<void(bool ok, const std::string& message)> done)
+    {
+        const auto options = std::make_shared<git::ActOptions>(actOptions(there_ ? askpass_->hostHooks(hostName()) : askpass_->hooks()));
         actor_.add([this, client = client_, asked = repository_, loop = loop_, options, action = std::move(action), done = std::move(done)]() {
             git::Output last;
             bool ok = true;
@@ -549,25 +666,40 @@ namespace codetools
                 }
             }
             const std::string message = ok ? std::string() : last.err.empty() ? last.out : last.err;
-            loop->post(this, [this, asked, ok, message, name = action.name, quiet = action.quiet, done]() {
+            loop->post(this, [this, asked, ok, message, action, done]() {
                 askpass_->finished();
-                model_->setAction(std::string());
-                if (asked != repository_)
+                if (asked != repository_ || !there_ || action.quiet)
                 {
+                    acted(action, asked == repository_, ok, message, done);
                     return;
                 }
-                refresh();
-                if (!ok || !quiet)
-                {
-                    const std::vector<std::string> lines = linesOf(message);
-                    say(ok ? name + " done" : name + " failed: " + (lines.empty() ? "see Output" : lines.front()));
-                }
-                if (done)
-                {
-                    done(ok, message);
-                }
+                // What it did to the files is to be here before anybody looks at them.
+                hostFolder_->sendAll();
+                actor_.add([this, gate = hostFolder_->gate(), stopped = actStopped_, asked, loop = loop_, ok, message, action, done]() {
+                    std::string why;
+                    gate->wait(*stopped, why);   // it was done all the same: what hinders the copy is said by it
+                    loop->post(this, [this, asked, ok, message, action, done]() { acted(action, asked == repository_, ok, message, done); });
+                });
             });
         });
-        return true;
+    }
+
+    void GitController::acted(const GitAction& action, bool current, bool ok, const std::string& message, const std::function<void(bool ok, const std::string& message)>& done)
+    {
+        model_->setAction(std::string());
+        if (!current)
+        {
+            return;
+        }
+        refresh();
+        if (!ok || !action.quiet)
+        {
+            const std::vector<std::string> lines = linesOf(message);
+            say(ok ? action.name + " done" : action.name + " failed: " + (lines.empty() ? "see Output" : lines.front()));
+        }
+        if (done)
+        {
+            done(ok, message);
+        }
     }
 }

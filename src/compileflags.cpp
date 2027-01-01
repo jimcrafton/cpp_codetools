@@ -59,6 +59,10 @@ bool isCppSource(const fs::path& file) {
     return ext == ".cpp" || ext == ".cc" || ext == ".cxx" || ext == ".c++" || ext == ".cppm" || ext == ".ixx";
 }
 
+bool isCSource(const fs::path& file) {
+    return file.extension().string() == ".c";
+}
+
 // Options that take a path: joined ("-Ipath", "/Ipath") and/or separate ("-isystem path").
 struct PathOption {
     const char* spelling;
@@ -297,7 +301,8 @@ bool closestCommand(const std::vector<Command>& commands, const fs::path& file, 
 }
 
 // The entry for `file`: its own, or the closest source file's. False when the database has neither.
-bool findCommand(const fs::path& databaseDir, const fs::path& file, Command& result, bool& borrowed) {
+// sameLanguage: a C file takes only a C file's, and a C++ one a C++ one's.
+bool findCommand(const fs::path& databaseDir, const fs::path& file, Command& result, bool& borrowed, bool sameLanguage) {
     std::shared_ptr<KeptDatabase> kept = keptDatabase(databaseDir);
     std::unique_lock<std::mutex> lock;
     std::unique_ptr<void, DatabaseDeleter> opened;   // when nothing is kept: opened for this lookup alone
@@ -336,7 +341,13 @@ bool findCommand(const fs::path& databaseDir, const fs::path& file, Command& res
     }
     const unsigned size = clang_CompileCommands_getSize(all);
     std::vector<Command> commands;
-    for (unsigned i = 0; i < size; ++i) commands.push_back(readCommand(clang_CompileCommands_getCommand(all, i)));
+    const bool c = isCSource(file);
+    for (unsigned i = 0; i < size; ++i) {
+        Command command = readCommand(clang_CompileCommands_getCommand(all, i));
+        if (!sameLanguage || (!c && !isCppSource(file)) || isCSource(fs::path(command.file)) == c) {
+            commands.push_back(std::move(command));
+        }
+    }
     clang_CompileCommands_dispose(all);
     borrowed = true;
     return closestCommand(commands, file, result);
@@ -435,6 +446,7 @@ struct ProjectDatabase {
     std::mutex mutex;
     fs::path sourceRoot;
     fs::path databaseDir;
+    bool forHost = false;
 };
 
 ProjectDatabase& projectDatabase() {
@@ -454,11 +466,12 @@ bool isUnder(const fs::path& file, const fs::path& root) {
 
 } // namespace
 
-void setProjectCompileDatabase(const std::string& sourceRoot, const std::string& databaseDir) {
+void setProjectCompileDatabase(const std::string& sourceRoot, const std::string& databaseDir, bool forHost) {
     ProjectDatabase& project = projectDatabase();
     std::lock_guard<std::mutex> lock(project.mutex);
     project.sourceRoot = databaseDir.empty() ? fs::path() : fs::path(sourceRoot).lexically_normal();
     project.databaseDir = databaseDir.empty() ? fs::path() : fs::path(databaseDir).lexically_normal();
+    project.forHost = forHost && !databaseDir.empty();
 }
 
 CompileFlags compileFlagsFor(const std::string& filePath) {
@@ -470,21 +483,25 @@ CompileFlags compileFlagsFor(const std::string& filePath) {
         const bool cppSource = isCppSource(file);
 
         // The file's flags from one database; false when it has no entry the file can use.
-        const auto fromDatabase = [&](const fs::path& databaseDir) {
+        const auto fromDatabase = [&](const fs::path& databaseDir, bool forHost = false) {
             Command command;
             bool borrowed = false;
-            if (!findCommand(databaseDir, file, command, borrowed)) {
+            if (!findCommand(databaseDir, file, command, borrowed, forHost)) {
                 return false;
             }
             bool clMode = false;
             std::vector<std::string> args = cleanCommandLineImpl(command.args, command.directory,
                 absolutize(command.file, command.directory), &clMode);
             addEditorArgs(args);
-            // A header (or anything not a C++ source) is still parsed as C++.
-            if (!cppSource) {
+            if (forHost) {
+                // Its command says "clang" or "clang++"; libclang gives a header the closest one's.
+                const bool c = isCSource(file) || (!cppSource && !command.args.empty() && command.args[0] == "clang");
+                args.push_back(c ? "-xc" : "-xc++");
+            } else if (!cppSource) {   // a header (or anything not a C++ source) is still parsed as C++
                 args.push_back(clMode ? "/TP" : "-xc++");
             }
             flags.args = std::move(args);
+            flags.forHost = forHost;
             // libclang loads a compile_flags.txt in the same directory in preference to the JSON
             // database (and offers no way to choose): say which one it really was.
             const fs::path flagsFile = databaseDir / "compile_flags.txt";
@@ -493,14 +510,16 @@ CompileFlags compileFlagsFor(const std::string& filePath) {
         };
 
         fs::path projectDir;
+        bool projectForHost = false;
         {
             ProjectDatabase& project = projectDatabase();
             std::lock_guard<std::mutex> lock(project.mutex);
             if (!project.databaseDir.empty() && isUnder(file, project.sourceRoot)) {
                 projectDir = project.databaseDir;
+                projectForHost = project.forHost;
             }
         }
-        if (!projectDir.empty() && fs::is_regular_file(projectDir / "compile_commands.json", ignored) && fromDatabase(projectDir)) {
+        if (!projectDir.empty() && fs::is_regular_file(projectDir / "compile_commands.json", ignored) && fromDatabase(projectDir, projectForHost)) {
             return flags;
         }
 

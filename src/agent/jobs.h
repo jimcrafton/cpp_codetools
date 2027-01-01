@@ -1,6 +1,8 @@
 // The agent's jobs, one per channel: a program that runs, or the question what the host has. Each ends with "end".
 #pragma once
 
+#include "ask.h"
+
 #include <build/process.h>
 #include <remote/link.h>
 
@@ -41,11 +43,17 @@ private:
 };
 
 // "process" {args:[...], cwd, env:{...}, input:true}: "data" {stream:"out"|"err"}, then "end" {code} or {error}. In: "data" and "eof" for its input, "kill".
+// unset:[...]: variables it doesn't get. ask:true: what it and ssh ask comes as "ask" {id} with the question as its data, and "answer" {id, text} goes back; no
+// text: the user doesn't say.
+// With terminal:{columns,rows} it runs in a terminal: "started" {pid} first, all output is "out", and "typed" {hex} and "resize" {columns,rows} come in.
 class ProcessJob : public Job {
 public:
     static constexpr std::size_t kMaxArguments = 4096;
 
-    ProcessJob(remote::Link& link, const remote::Message& request, const build::Environment& env);
+    static constexpr std::size_t kMaxTyped = 1u << 20;   // waiting for a program that doesn't read; more is dropped
+
+    // program: this one's full path, for what asks.
+    ProcessJob(remote::Link& link, const remote::Message& request, const build::Environment& env, const std::string& program);
     ~ProcessJob() override;
 
     bool message(remote::Message& message) override;
@@ -57,10 +65,38 @@ private:
     build::ProcessOptions options_;
     std::string problem_;   // of the request
     build::Process process_;
+    std::unique_ptr<Questions> questions_;   // about process_
     std::mutex mutex_;
     std::condition_variable changed_;
     std::deque<std::string> input_;
+    std::deque<std::string> typed_;
+    std::size_t typedBytes_ = 0;
     bool inputEnds_ = false;
+    bool killed_ = false;
+    std::thread worker_;
+};
+
+// "terminal" {columns, rows}: a terminal for a program that somebody else starts (gdb). "started" {name}, "data" and at last "end" {}. In: "typed" and
+// "resize" as above; "done": its program has ended, so what is left is sent and that was it; "kill": it ends the program that has the terminal too.
+class TerminalJob : public Job {
+public:
+    TerminalJob(remote::Link& link, const remote::Message& request);
+    ~TerminalJob() override;
+
+    bool message(remote::Message& message) override;
+    void kill() override;
+
+private:
+    static constexpr int kPollMs = 15;
+    static constexpr int kQuietMs = 50;   // nothing for so long after "done": nothing more comes
+
+    void run();
+
+    build::TerminalCells size_;
+    std::mutex mutex_;   // the four below
+    std::string typed_;
+    bool resized_ = false;
+    bool done_ = false;
     bool killed_ = false;
     std::thread worker_;
 };
