@@ -1,6 +1,6 @@
 # Profiler: plan
 
-*Drafted 2026-12-30 against commit 69b8514. Proposed as roadmap feature 42 (the repo's `docs/feature-roadmap.md` uses numbers up to 41). Nothing here is built except `tools/profile/profile_ide.py`, which it grows from. No Windows API below was tried for this plan; points marked **(check)** need a test before code relies on them.*
+*Drafted 2026-12-30 against commit 69b8514. Proposed as roadmap feature 42 (the repo's `docs/feature-roadmap.md` uses numbers up to 41). Built so far: `tools/profile/profile_ide.py`, which it grows from, US-0, US-1 and PF-0. No Windows API below was tried for this plan; points marked **(check)** need a test before code relies on them.*
 
 Goal: press one key in codetools, run the selected program, and see where the time went: as a hot list, a flame graph and a timeline, and **on the code itself**, with Clang explaining what the hot code is.
 
@@ -208,7 +208,7 @@ Sample-based PGO compiles again using a recorded profile. MSVC announced it in M
 | 3 Callers and callees, drawn as bands | PF-2 |
 | 4 Why was it waiting | PF-6 |
 | 5 Before and after, several runs each | PF-5 |
-| 6 Code map: files sized by lines or time, darker for more time | PF-3; new, not in the first draft |
+| 6 Code map: files sized by lines or time, darker for more time | After PF-3, on its own; new, not in the first draft |
 | 7 Live CPU and memory | US-0 to US-2 |
 | 8 Heap snapshots compared | HS-0 to HS-2 |
 
@@ -393,7 +393,7 @@ A `ProfileHost` in `idehosts.h`, implemented in `ide/hosts/`, used by both.
 
 | Step | Content | Size | Done when |
 |---|---|---|---|
-| **PF-0 Reader spike** | `codetools_profile report <recording>`: unzip the `.etl` from an existing `.diagsession`, join stacks, modules, symbols; top functions with lines. LLVM against DbgHelp. Look for cached stacks | Medium, the riskiest | On the 10 MB typing recording, each of the top 20 functions is within 1 point of `profile_ide.py`'s figure |
+| **PF-0 Reader spike** (built) | `codetools_profile report <recording>`: unzip the `.etl` from an existing `.diagsession`, join stacks, modules, symbols; top functions with lines. LLVM against DbgHelp. Look for cached stacks | Medium, the riskiest | On the 10 MB typing recording, each of the top 20 functions is within 1 point of `profile_ide.py`'s figure |
 | **PF-1 Record** | Recorder A, `beforeResume`, profiling preset, `.ctprofile`, `ProfileController` with start and stop | Medium | Profile a target from the Products tab; a `.ctprofile` is kept |
 | **PF-2 Views** | Profile tab: hot list, call tree, details, flame graph, hide system code, search | Medium–large | 2 million samples: a new selection shows in under 200 ms |
 | **PF-3 On the code** | Checksum and line carry-over, declarations by `usr`, templates summed, loops, heat in the editor, hover | Medium–large | Heat stays on the right lines after edits above them; changed lines lose it |
@@ -406,7 +406,83 @@ A `ProfileHost` in `idehosts.h`, implemented in `ide/hosts/`, used by both.
 
 The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have their own tables above.
 
+### As built (PF-0, 2026-12-30)
+
+- **`profile`** has `Trace` and `TraceBuilder` (the joining), `addEtlEvent` (events from their bytes), `Profile` and `makeReport`: std only. **`profile_read`** has `readRecording` and `PdbSymbols`; only `codetools_profile` and its tests link it.
+- **Checked against xperf** on recordings of codetools opening the 10 MB file (3,231 samples) and of typing in it (6,746): the top 20 functions by own and by total time all agree to 0.00 points.
+- **Code in no module** is one row, `(unknown)`: 8% of the typing recording. Probably code made at run time (Blend2D and the graphics driver do that); not looked into.
+- **DbgHelp reads the PDBs, not LLVM.** Both gave the same functions and lines. LLVM 23.1.2's own reader misses many inlined functions in what MSVC compiled (84 functions had other own times); DWARF for Linux is a separate matter.
+- **No cached stacks** in what Visual Studio's collector records. A trace that has them is refused with a message.
+- **Stacks go in and out of the kernel** more than once (window procedures), so a stack is never sorted into a kernel and a user part.
+- **The recording is of the whole PC**, but only the target has stacks; that is how the process is picked. Samples from before stacks were on are left out and counted.
+- **Merged functions** (`/OPT:ICF`) list their other names. That list costs most of the time: 3.8 s for a report with codetools' 362 MB PDB, about 0.6 s without. It is stored in the `.ctprofile`.
+- **Recordings are zip files with 64-bit fields**, whatever their size.
+- **`.ctprofile` (PF-1, part 1):** `makeProfile` takes one process out of a trace, and every report is made from that, so a raw recording and its `.ctprofile` can't disagree. Stacks are a shared tree. Checksums of the sources are the compiler's own, from the PDB. The machine is the processor's name, not the computer's. 0.4 and 1.1 MB for the two recordings above; a report takes 0.1 s.
+- **Starting suspended:** `ProcessOptions::suspended` and `Process::resume()`. The collector attaches to a program that hasn't run yet, so its first instructions are in the profile.
+- **The IDE (PF-1, part 2):** `ProfileController`, `ProfileRecorder` (the steps, on a thread; no window needed to test it) and `ProfileStore`.
+  `RunController::profile()` starts the program suspended, `onProgramSuspended` says so, `resumeProgram()` lets it go; `onProgramStarted` comes then, so the Performance panel starts with the program.
+- **The collector's session** has a GUID, not a number, and `update /lifetimeProcess:<the IDE>`: it ends and removes its files a few seconds after the IDE is gone, however that went. The same option on `start` does nothing.
+- **The collector exits with 0 whatever happens** and its messages are translated. Only an answer about a session it has contains `{id}`; that is what is checked.
+- **The build (PF-1, part 3):** `ProfilingBuild` and `ProfileBuildDialog`. Asked for a Debug build, one without a build type (from the File API model when there is one, else the preset), or a program already built without a PDB (from the path in its debug entry). A preset that fits is offered before a new one is made: here, `ninja-profile`.
+- **The preset** takes the inherited release flags and adds `/Zi` and `/DEBUG /OPT:REF /OPT:ICF`; gcc and clang get RelWithDebInfo. For a folder without preset files the built-in Release is used, since a user file would hide the built-in ones.
+- **Not known before the first build:** whether a Release build that was never made will have a PDB. It is built without a question; the profile then says so, and the next time asks.
+- **Not done:** exported names for system DLLs (a module without a PDB is one row), and Microsoft's symbol server.
+
+### As built (PF-2, 2026-12-30)
+
+- **`profile/aggregate.h`** has all the numbers. A `CallTree` is made once for each way to look at a profile (hide system code, inlined functions on their own); a `Selection` (time, threads) only counts again, over the tree. `makeReport` is the same with everything selected.
+- **System code** is a function without a source file, or with one under Visual Studio, Windows Kits or Microsoft's own build folders (`...\src\vctools\crt`), which the PDBs of the static runtime name. Third-party libraries built with the program count as yours.
+- **Stacks with nothing of yours** stay visible as one row, `(no caller of yours)`: 26% of the typing recording, 5% of the opening one. A profile without any function of yours (no PDB) hides nothing.
+- **Checked** against a second, slow count that walks every stack, on made-up profiles with recursion, inlining and system code; and on both recordings the report is byte for byte what it was.
+- **The tab's tables** (part 2): `ProfileEditor`, `ProfileView`, `ProfileModel` in `ide/profile/`. Reading the 1 MB profile and counting take 26 ms in a Debug build, on the model's thread; a newer question cancels the one before.
+- **The hot functions are a `ListView`** with headings over it, not a `TableView`: that one selects cells, and its Enter moves down instead of opening the line.
+- **The call tree opens** as long as one call has at least half of its caller's time. A function without time of its own opens at its first known line.
+- **The pictures** (part 3): `ProfileTimeline`, `FlameCanvas` and `CallBands`, with their sums in `ProfileLayout`. The flame graph shares its pane with the call tree, the bands theirs with the two lists, which stay as the way to see everything as text. A drag selects when the button is let go.
+- **Colors by module:** three, then gray. Of the theme's series colors, blue, orange and magenta passed a check with every kind of color vision; no other three that were tried did. Boxes are pale for their text and have a strip of the full color. Modules with source of yours come first, then by time in the whole recording, so a selection never changes a color. A program linked into one `.exe` is all one color while system code is hidden.
+- **In a flame graph** calls too narrow to see are merged into one box, "12 more". Boxes and bands leave out namespaces and template arguments; the tooltip has the full name.
+- **Keys:** Alt+F2 and Shift+Alt+F2. The recorder no longer runs `codetools_profile report`; the tab shows the same numbers.
+
+### As built (PF-3, 2026-12-31)
+
+- **The numbers** (part 1): `profile::samplesOf` counts samples by any group of places in the code. A line, a loop and all instances of a template are such groups, so one count, checked against the slow one, serves all three (`ide/profile/ProfileCode.h`). On both recordings the lines add up to the function table exactly.
+- **Loops come from the tokens** (`lex::cpp::loopsIn`), not from the AST: for C++17 on Windows, Clang doesn't parse the body of a template that isn't used (`-fdelayed-template-parsing`), and turning that off would change the problems every editor shows. Loops made by a macro aren't seen.
+- **The text that was compiled** is looked for on disk, among the kept copies, then in the profile's commit, always by the compiler's checksum. When a recording ends, the sources that commit doesn't have are copied to `<name>.sources` beside the `.ctprofile`, named by checksum. A repository inside the folder (`3rdparty/newui`) counts as not committed.
+- **Declarations** are found by line in the project index. Functions the compiler generated, and code the index leaves out (vendored folders), keep the PDB's name.
+- **Heat** (part 2): newui's `TextFoldingController` has a heat lane between the breakpoints and the line numbers, off by default; its marks move with edits as folds do. `ProfileHeatController` fills it, for the profile whose tab was in front last and the time selected there. Percentages are of that time and include what a line calls; a loop on several lines has a bracket. A line shows from 0.5%.
+- **A changed line** loses its heat with the next count, a fraction of a second after typing pauses; until then the mark stays where it was. Undoing the change brings it back. The counts run on a thread, over a snapshot of the text. In a file of 10 MB the first takes 0.6 s (Release), and an edit is as fast with heat as without: 149 ms each, over MCP.
+- **Without the compiled text** there is no heat, and a line above the editor says so, but only if the file would have had any.
+- Menu commands that are on or off now show a check mark in the menu bar too.
+- **The tab on the code** (part 3): `ProfileCodeController` finds the declarations in the project index on a thread, and again when the index reads one of the profile's files anew. Instances of a template are one row with their common time; picking it shows the callers, callees and numbers of the hottest one, and says so. A lambda in a template is a row of its own. Without an index the instances stay apart.
+- **Hot loops** are those of the picked function, where they are now; for a template, all its instances together. **Go to Source** and a double-click go to where the line is now, unsaved edits included; for a changed line, to where it was, and the status bar says so.
+- **Hover:** the share includes inlined code, so it can be more than the row in the tab, which counts that in the caller. Constructors say nothing: a name there means the class.
+
+### As built (PF-4, 2026-12-31)
+
+- **Reading** (part 1): `profile_list` and `profile_report`, and the same two in Python, through `scripting::ProfileHost` (`ide/hosts/ProfileHostController`). The report is made by `ide/profile/ProfileReport` from the `.ctprofile`; no tab is opened.
+- **Inlined functions are on their own** in a report, so its numbers can differ from the tab's function list, which counts them in the caller. Lines and loops agree with the heat in the editor.
+- **Instances of a template** are one row by name alone (module, and the name without its arguments): the project index isn't needed. Overloaded templates of one name are one row too.
+- **Loops are sorted by their own time**, since a program's main loop has nearly all of the total. Looked for in the 20 hottest files by own and by total time.
+- **Lines are those of now**, unsaved edits included. A changed one has `compiledLine` and `lineNow` instead.
+- **Recording** (part 2): `profile_start` and `profile_stop`, and `codetools.profile_start()`, `profile_stop()` and `profile_state()`, all through `ProfileController`. `profile_start` waits 120 s unless told otherwise; `profile_list` has the state of the recording and can wait for its end too.
+- **A build that would mislead** is refused with the reason, and with the preset that fits if there is one. In a bob folder too, where Debug > Profile itself asks nothing.
+- **The new tab** opens behind the one in front; its heat shows in the editors at once.
+- **A program without an end** is recorded until `profile_stop` or the limit, and goes on running; `debug.stop` ends it.
+- **Checked with programs of others** (2027-01-01; LULESH and "Ray Tracing in One Weekend", 24 s to 12 minutes): each function's share is within 0.013 percentage points of what `xperf` reads from the same file, work that was made more expensive is found where it was added, and the total is 1 to 2.5% above Windows' CPU time for the process. Recording costs about 1%, in short runs up to 7% (measured while other builds may have run).
+- **Full speed** (`ProcessOptions::fullSpeed`): with Windows' power throttling on, off or left to Windows, the same run took 11.4 to 13.0 s, 5.7 s or 8.4 to 8.9 s of CPU time (three each, taking turns). A recorded program has it turned off. Other work on the computer, such as a build, still makes times differ, by half or more; shares move by a point or two. PF-5 has to compare shares, or several runs taking turns.
+- **Not built:** `profile_compare` (PF-5), `profile_attach` (no command for it in the IDE yet).
+- On the two recordings a report has about 10 KB and takes 0.8 s with reading (Debug build), 0.02 s for the next question.
+
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.
+
+### As built (code map, 2026-12-31)
+
+- **The numbers** (part 1): `fileCosts` counts each file's samples over the function table's own tree, with every other number of the selection (`ProfileNumbers::files`). A function with code in two files (a constructor with initializers in its header) is split between them, where the table names only its hottest line's file. Samples of code without a known file are `elsewhere`, so the map can say what it leaves out.
+- **The files** (`mapFiles`) don't depend on the selection: the project's, then those only the profile names. A file that isn't on this computer is as long as the last line the profile names.
+- **The picture** (`mapTree`, `mapBoxes` in `ProfileLayout.h`) is a squarified treemap. Areas are in proportion within a folder; between folders only about, since titles take room. By lines, a box's place doesn't depend on the samples.
+- **Measured** in Debug on both recordings, about 1,280 files: 4 to 5 ms to count, 0.7 ms to lay out, 25 ms for the folders, 50 ms to look whether files changed (0.6 s to read them all the first time).
+- **The view** (part 2) is `CodeMapCanvas`, the third choice beside Call Tree and Flame Graph. `ProfileCodeController` finds the files on its thread while the map is shown, and again when the index changes. Five steps of the editors' heat color (none, under 1%, 1%, 3%, 10%) mean the same in every profile; the strongest still leaves text readable in the dark theme.
+- **A click on a file** filters the function list (`ProfileModel::setFile`) by any code of a function in that file, so one with code in two files is listed for both. The title of the whole picture goes up a folder, since the mouse had no other way out.
+- **Drawn** in Release in 4 to 5 ms with about 1,180 boxes, layout included. Asking the theme for each box's color had taken 22 ms more.
 
 ### When, and on which branch
 

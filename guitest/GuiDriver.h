@@ -228,7 +228,7 @@ public:
     bool agreesToShutdown(std::wstring& reason) const;
     // Tells it the shutdown was cancelled.
     void cancelShutdown() const;
-    // The text of the native tooltip the app is showing; "" when none is.
+    // The text of the tooltip the app is showing; "" when none is.
     std::string tooltipText() const;
     // Holds the key down for `repeats` key-down events (the first is the press, the rest auto-repeats), then
     // releases it. The events go out intervalMs apart, like a keyboard's auto-repeat; intervalMs <= 0 sends
@@ -243,6 +243,7 @@ public:
     void dragAndDrop(POINT from, POINT to, bool shift = false);
 
     bool running() const;
+    unsigned long exitCode() const;   // STILL_ACTIVE (259) while it runs
     // What the app's process holds now: private and working-set bytes, kernel handles, USER and GDI objects.
     struct ProcessUse {
         std::size_t privateBytes = 0;
@@ -265,8 +266,11 @@ public:
     void resizeWindow(int width, int height);
     // Drags the window by its title bar with the real mouse, so Windows runs its own move loop and DPI change.
     void dragWindowBy(int dx, int dy);
+    // The same with its bottom right corner: Windows' own resize loop.
+    void dragCornerBy(int dx, int dy);
 
 private:
+    void dragFrame(POINT from, int dx, int dy);
     void waitForQuietUser();       // start of every input operation; sets the baseline
     void requireNoInterruption();  // during one: throws if someone else used the mouse/keyboard
     static DWORD lastInputTick();

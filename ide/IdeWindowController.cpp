@@ -38,6 +38,9 @@
 #include "git/GitModel.h"
 #include "GoToController.h"
 #include "QuickPickController.h"
+#include "profile/ProfileCodeController.h"
+#include "profile/ProfileController.h"
+#include "profile/ProfileHeatController.h"
 #include "profile/ProgramUsageController.h"
 #include "ReferencesController.h"
 #include "RunController.h"
@@ -52,6 +55,7 @@
 #include "hosts/DocumentHostController.h"
 #include "hosts/ShellHostsController.h"
 #include "hosts/GitHostController.h"
+#include "hosts/ProfileHostController.h"
 #include "hosts/SymbolHostController.h"
 #include "hosts/TerminalHostController.h"
 #include "scripting/ScriptingController.h"
@@ -214,6 +218,10 @@ namespace codetools
             {"Debug/Start or Continue", "debug.continue"},
             {"Debug/Start Without Debugging", "run.start"},
             {"Debug/Run on Host", "run.host"},
+            {"Debug/Profile", "profile.start"},
+            {"Debug/Stop Profiling", "profile.stop"},
+            {"Debug/Open Profile...", "profile.open"},
+            {"Debug/Heat in Editors", "profile.heat"},
             {"Debug/Launch Settings...", "run.settings"},
             {"Debug/Start Debugging...", "debug.start"},
             {"Debug/Attach to Process...", "debug.attach"},
@@ -298,6 +306,9 @@ namespace codetools
         workspace_ = root.createOwned<WorkspaceController>(session_, sessionPath_);
         run_ = root.createOwned<RunController>();
         usage_ = root.createOwned<ProgramUsageController>();
+        profiler_ = root.createOwned<ProfileController>();
+        profiledCode_ = root.createOwned<ProfileCodeController>();
+        heat_ = root.createOwned<ProfileHeatController>();
         newFile_ = root.createOwned<NewFileController>();
         newProject_ = root.createOwned<NewProjectController>();
         addTarget_ = root.createOwned<AddTargetController>();
@@ -363,6 +374,7 @@ namespace codetools
         context_.hosts.designer = designerHost;
         context_.hosts.debugger = debuggerHost;
         context_.hosts.create = createHost;
+        context_.hosts.profiles = root.createOwned<ProfileHostController>(*profiler_, *profiledCode_, *explorer_, *git_);
         context_.hosts.terminal = root.createOwned<TerminalHostController>(*terminal_, *explorer_, *build_);
         if (!options_.claudeSidecar.empty())
         {
@@ -403,6 +415,7 @@ namespace codetools
         parts.bob = bobService_;
         workspace_->bind(context_, parts);
         run_->bind(context_, *build_, *debugger_, *workspace_, *explorer_, *hostWork_);
+        profiler_->bind(context_, *run_, *build_, *workspace_, *explorer_, *git_, *quickPick_);
         newFile_->bind(context_, *createHost, *explorer_);
         newProject_->bind(context_, *createHost, *explorer_, session_);
         addTarget_->bind(context_, *build_, *explorer_, *createHost);
@@ -431,6 +444,16 @@ namespace codetools
         git_->bind(context_, *explorer_, *workspace_, *hostFolder_);
         gitDiffs_->bind(context_, *git_);
         gitEditors_->bind(context_, *git_);
+        profiledCode_->bind(context_, *explorer_, *git_);
+        connect(cpp_->onDescribing, [this](CppLanguageController&, const std::string& usr, std::string& more) {
+            more = profiledCode_->costOf(usr);
+            return newui::SyncReturn::Handled;
+        });
+        heat_->bind(context_, *profiledCode_, *git_);
+        connect(heat_->onShowAsked, [this](ProfileHeatController&, bool show) {
+            saveSetting(CodeToolsVsix::Settings::kProfileHeat.key, show ? std::nullopt : std::optional<std::wstring>(L"false"), "The heat's setting is not saved: ");
+            return newui::SyncReturn::Handled;
+        });
         conflicts_->bind(context_, *git_, *gitDiffs_, *build_);
         merges_->bind(context_, *git_, *gitDiffs_, *conflicts_, *claude_);
         changes_->bind(context_, *git_, *gitDiffs_, *explorer_, *claude_, repository_->model());
@@ -543,6 +566,8 @@ namespace codetools
             debugger_->start();
             git_->start();
             gitEditors_->start();
+            profiledCode_->start();
+            heat_->start();
             conflicts_->start();
             merges_->start();
             watchSettings();
@@ -893,6 +918,7 @@ namespace codetools
         // The debugger first: ending the session wakes debug_* calls waiting for a stop, so the pipe's threads can be joined.
         debugger_->shutdown();
         usage_->shutdown();   // it reads the program that run_ ends
+        profiler_->shutdown();   // records it
         run_->shutdown();
         hosts_->shutdown();
         hostWork_->shutdown();
@@ -908,6 +934,8 @@ namespace codetools
         merges_->shutdown();
         conflicts_->shutdown();
         gitEditors_->shutdown();
+        heat_->shutdown();
+        profiledCode_->shutdown();
         gitDiffs_->shutdown();
         git_->shutdown();
         quickPick_->shutdown();

@@ -22,7 +22,7 @@ namespace {
 
 class FakeIde : public scripting::DocumentHost, public scripting::CommandHost, public scripting::ProblemHost, public scripting::OutputHost,
                 public scripting::BuildHost, public scripting::CMakeHost, public scripting::ClassHost, public scripting::SymbolHost, public scripting::GitHost, public scripting::ScriptUndoHost,
-                public scripting::DesignerHost, public scripting::DebuggerHost, public scripting::CreateHost {
+                public scripting::DesignerHost, public scripting::DebuggerHost, public scripting::CreateHost, public scripting::ProfileHost {
 public:
     scripting::BuildState buildState() override {
         scripting::BuildState state;
@@ -112,6 +112,42 @@ public:
         static const char* const answers[] = {"{\"ok\":true,\"branch\":\"main\"}", "{\"ok\":true,\"diff\":\"+a\",\"cut\":false}",
                                               "{\"ok\":true,\"commits\":[{\"subject\":\"One\"}]}", "{\"ok\":false,\"error\":\"no such line\"}",
                                               "{\"ok\":true,\"commit\":\"abc\"}"};
+        return answers[id];
+    }
+    unsigned long long startProfileQuery(const scripting::ProfileQuery& q) override {
+        const auto time = [](const std::optional<double>& value) { return value ? std::to_string(static_cast<int>(*value * 10)) : "-"; };
+        note(q.kind == scripting::ProfileQuery::Kind::List ? std::string("profiles")
+                                                           : "report " + q.profile + " " + q.function + " " + time(q.fromSeconds) + ".." + time(q.toSeconds) +
+                                                                 (q.system ? " system " : " ") + std::to_string(q.rows));
+        checkLooks_ = 2;
+        return q.kind == scripting::ProfileQuery::Kind::List ? 0 : q.function == "none" ? 2 : 1;
+    }
+    bool profileReady(unsigned long long) override { return --checkLooks_ <= 0; }
+    unsigned long long startProfiling(const scripting::ProfileStart& start) override {
+        note("profile " + start.target + (start.anyway ? " anyway" : "") + (start.client ? " client" : ""));
+        if (start.target == "debug") {
+            throw HostError("this build isn't optimized");
+        }
+        recording_ = {7, "recording", true, false, "app.exe", "", ""};
+        profileLooks_ = start.target == "long" ? 1000000 : 3;
+        profileError_ = start.target == "broken" ? "the build did not succeed" : "";
+        return 7;
+    }
+    void stopProfiling() override {
+        note("stop profiling");
+        profileLooks_ = 2;
+    }
+    scripting::ProfileRecording profileRecording(unsigned long long) override {
+        if (recording_.running && --profileLooks_ <= 0) {
+            recording_.running = false;
+            recording_.state = profileError_.empty() ? "done" : "failed";
+            recording_.profile = profileError_.empty() ? "new one" : "";
+            recording_.error = profileError_;
+        }
+        return recording_;
+    }
+    std::string profileAnswer(unsigned long long id) override {
+        static const char* const answers[] = {"{\"ok\":true,\"profiles\":[{\"name\":\"one\"}]}", "{\"ok\":true,\"samples\":9}", "{\"ok\":false,\"error\":\"no such function\"}"};
         return answers[id];
     }
     scripting::GitCommitPlan commitPlan(const std::string&, bool) override { return {}; }
@@ -297,13 +333,16 @@ private:
     int checkLooks_ = 0;
     int debugLooks_ = 0;
     std::string debugStartError_;
+    scripting::ProfileRecording recording_;
+    int profileLooks_ = 0;
+    std::string profileError_;
 };
 
 class IdeModule : public ::testing::Test {
 protected:
     void SetUp() override {
         console().run("import codetools");
-        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, nullptr, &ide_, &ide_, &ide_});
+        scripting::setIdeHosts({&ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, &ide_, nullptr, &ide_, &ide_, &ide_, nullptr, &ide_});
     }
     void TearDown() override { scripting::setIdeHosts({}); }
 
@@ -415,6 +454,24 @@ TEST_F(IdeModule, ReadsAndChangesADesign) {
                         "diagram [{\"op\": \"relayout\"}]\n");
     const std::string told = ide_.undo.substr(ide_.undo.rfind(']') + 1);
     EXPECT_EQ(told, " form.newui Form.h form.newui form.newui New.h (new) form.newui a.ctdiagram") << ide_.undo;
+}
+
+TEST_F(IdeModule, ReadsProfiles) {
+    EXPECT_EQ(output("import pathlib\nprint(codetools.profile_list()[0]['name'], codetools.profile_report())\n"
+                     "codetools.profile_report(pathlib.PurePosixPath('a.ctprofile'), 'find', start=0.5, end=2, system=True, rows=5)\n"
+                     "try:\n    codetools.profile_report(function='none')\nexcept codetools.Error as e:\n    print(e)"),
+              "one {'samples': 9}\nno such function\n");
+    EXPECT_EQ(ide_.log, "profiles\nreport   -..- 20\nreport a.ctprofile find 5..20 system 5\nreport  none -..- 20\n");
+    EXPECT_TRUE(ide_.alwaysOnMain);
+}
+
+TEST_F(IdeModule, RecordsAProfile) {
+    EXPECT_EQ(output("print(codetools.profile_state() == '', codetools.profile_start('app'), codetools.profile_state())\n"
+                     "print(codetools.profile_start('long', anyway=True, wait=False) == '', codetools.profile_state(), codetools.profile_stop())\n"
+                     "for name in ('debug', 'broken'):\n    try:\n        codetools.profile_start(name)\n    except codetools.Error as e:\n        print(e)\n"
+                     "try:\n    codetools.profile_start('long', timeout=0.1)\nexcept codetools.Error as e:\n    print(e)"),
+              "True new one done\nTrue recording new one\nthis build isn't optimized\nthe build did not succeed\nthe profile isn't made yet: recording\n");
+    EXPECT_EQ(ide_.log, "profile app\nprofile long anyway\nstop profiling\nprofile debug\nprofile broken\nprofile long\n");
 }
 
 TEST_F(IdeModule, CreatesFilesAndTargets) {

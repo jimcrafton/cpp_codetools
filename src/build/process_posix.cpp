@@ -347,6 +347,10 @@ Process::~Process() {
 }
 
 bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandler onExit, std::string& error) {
+    if (options.suspended) {
+        error = "a suspended start is not supported here";
+        return false;
+    }
     wait();   // a previous run's worker
     if (options.args.empty()) {
         error = "no program to run";
@@ -544,6 +548,10 @@ void Process::closeInput() {
         ::close(inputPipe_);
         inputPipe_ = -1;
     }
+}
+
+bool Process::resume() {
+    return false;
 }
 
 bool Process::resize(TerminalCells size) {

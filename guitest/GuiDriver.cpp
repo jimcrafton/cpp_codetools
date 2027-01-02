@@ -1,5 +1,6 @@
 #include "GuiDriver.h"
 
+#include <dwmapi.h>
 #include <psapi.h>
 
 #include <algorithm>
@@ -339,6 +340,12 @@ bool App::running() const {
     return process_ != nullptr && ::WaitForSingleObject(process_, 0) == WAIT_TIMEOUT;
 }
 
+unsigned long App::exitCode() const {
+    DWORD code = 0;
+    ::GetExitCodeProcess(process_, &code);
+    return code;
+}
+
 Reply App::ask(const std::string& requestJson) {
     std::string line = requestJson + "\n";
     DWORD done = 0;
@@ -581,7 +588,9 @@ std::string App::focusedName() {
 }
 
 namespace {
-// The app's visible newui popup window, or null (WS_POPUP + layered + topmost; not a #32768 menu).
+constexpr const wchar_t* kTooltipClass = L"ViewhoverTooltip";   // CodeToolsVsix::HoverTooltip's window
+
+// The app's visible newui popup window, or null (WS_POPUP + layered + topmost; not a #32768 menu or a tooltip, which the mouse goes through).
 HWND findPopupWindow(DWORD pid) {
     struct Search { DWORD pid; HWND found; } search = { pid, nullptr };
     ::EnumWindows([](HWND window, LPARAM param) -> BOOL {
@@ -595,7 +604,7 @@ HWND findPopupWindow(DWORD pid) {
         const LONG_PTR ex = ::GetWindowLongPtrW(window, GWL_EXSTYLE);
         wchar_t cls[16] = {};
         ::GetClassNameW(window, cls, 16);
-        if ((style & WS_POPUP) && (ex & WS_EX_LAYERED) && (ex & WS_EX_TOPMOST) && wcscmp(cls, L"#32768") != 0) {
+        if ((style & WS_POPUP) && (ex & WS_EX_LAYERED) && (ex & WS_EX_TOPMOST) && !(ex & WS_EX_TRANSPARENT) && wcscmp(cls, L"#32768") != 0) {
             s->found = window;
             return FALSE;
         }
@@ -740,7 +749,7 @@ void App::bringToFront() {
             auto* o = reinterpret_cast<Owned*>(param);
             wchar_t name[32] = {};
             ::GetClassNameW(candidate, name, 32);
-            if (std::wstring(name) == L"tooltips_class32") {
+            if (std::wstring(name) == kTooltipClass) {
                 return TRUE;   // an editor's hover text outlives the dialog's opening by a moment, and is above it
             }
             if (::GetWindow(candidate, GW_OWNER) == o->owner && ::IsWindowVisible(candidate) && ::IsWindowEnabled(candidate)) {
@@ -1322,7 +1331,7 @@ std::string App::tooltipText() const {
         wchar_t name[64] = {};
         ::GetWindowThreadProcessId(window, &pid);
         ::GetClassNameW(window, name, 64);
-        if (pid != s->pid || !::IsWindowVisible(window) || std::wstring(name) != L"tooltips_class32") {
+        if (pid != s->pid || !::IsWindowVisible(window) || std::wstring(name) != kTooltipClass) {
             return TRUE;
         }
         char text[1024] = {};
@@ -1433,7 +1442,16 @@ void App::dragAndDrop(POINT from, POINT to, bool shift) {
 void App::dragWindowBy(int dx, int dy) {
     RECT rect = windowRect();
     UINT dpi = windowDpi();
-    POINT from = { (rect.left + rect.right) / 2, rect.top + static_cast<LONG>(12 * dpi / 96) };   // inside the title bar
+    dragFrame({ (rect.left + rect.right) / 2, rect.top + static_cast<LONG>(12 * dpi / 96) }, dx, dy);   // inside the title bar
+}
+
+void App::dragCornerBy(int dx, int dy) {
+    RECT rect = {};   // without the invisible border
+    ::DwmGetWindowAttribute(mainWindow(), DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect));
+    dragFrame({ rect.right - 2, rect.bottom - 2 }, dx, dy);
+}
+
+void App::dragFrame(POINT from, int dx, int dy) {
     bringToFront();
     requireVisibleAt(from);
     moveTo(from);
@@ -1441,7 +1459,7 @@ void App::dragWindowBy(int dx, int dy) {
     down.type = INPUT_MOUSE;
     down.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
     send(&down, 1);
-    // The title bar runs the OS's modal move loop, which `idle` can't answer in: pace with sleeps instead.
+    // This runs the OS's modal move or size loop, which `idle` can't answer in: pace with sleeps instead.
     const int steps = 20;
     try {
         for (int i = 1; i <= steps; ++i) {

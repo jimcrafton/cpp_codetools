@@ -106,6 +106,11 @@ namespace CodeToolsVsix
 
         // The Performance panel (codetools IDE): readings a second of the running program's CPU and memory, 1..10.
         static constexpr Def kPerformanceReadings{ "CodeTools.performance.readingsPerSecond", "4" };
+        // Debug > Profile (codetools IDE): a recording ends by itself after this many minutes, 1..60.
+        static constexpr Def kLongestProfile{ "CodeTools.performance.longestProfileMinutes", "5" };
+
+        // The open profile's heat in the margin of the editors (codetools IDE, Debug > Heat in Editors).
+        static constexpr Def kProfileHeat{ "CodeTools.performance.heatInEditors", "true" };
 
         // GUI test automation. Only a DLL built with CPPTOOLS_VS_AUTOMATION acts on it; empty = off.
         static constexpr Def kAutomationPipe{ "CodeTools.automation.pipe", "" };

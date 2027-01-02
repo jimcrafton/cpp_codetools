@@ -692,27 +692,24 @@ namespace CodeToolsVsix
 
     bool PropertiesGrid::updateDelegateChipTooltip(const newui::Point& point)
     {
-        newui::RootView* root = treeView_->rootView();
         std::optional<std::vector<std::size_t>> path = treeView_->selectedPath();
-        if (root == nullptr || root->windowHandle() == nullptr || !path.has_value()) {
-            chipTooltip_.hide();
+        if (!path.has_value()) {
+            chipTooltip_->hide();
             return false;
         }
         const PropertiesModel::Node node = model_->nodeAt(*path);
         if (node.kind != PropertiesModel::Kind::DelegateEntry || node.delegate == nullptr) {
-            chipTooltip_.hide();
+            chipTooltip_->hide();
             return false;
         }
         const std::optional<DelegateChipHit> hit = DelegateChips::hitTest(selectedDelegateChips(), point);
         const std::vector<std::string> labels = model_->delegateChipLabels(node);
         if (!hit || hit->index >= labels.size()) {
-            chipTooltip_.hide();
+            chipTooltip_->hide();
             return false;
         }
         const std::string text = hit->remove ? "Unwire " + labels[hit->index] : labels[hit->index] + "\nClick to jump to the handler";
-        const newui::Rect screen = treeView_->localToScreen(newui::Rect(point.x, point.y, 0.0f, 0.0f));
-        chipTooltip_.show(newui::win32::toHWND(root->windowHandle()), static_cast<long>(screen.left()) + 12, static_cast<long>(screen.top()) + 20,
-                          utf8ToWide(text));
+        chipTooltip_->show(*treeView_, treeView_->localToScreen(newui::Point(point.x + 12.0f, point.y + 20.0f)), text);
         return true;
     }
 
@@ -1304,7 +1301,7 @@ namespace CodeToolsVsix
     newui::SyncReturn PropertiesGrid::handleTreeMouseDown(newui::View& /*sender*/, const newui::Point& pt,
         std::uint32_t /*btnMask*/, std::uint32_t /*keyMask*/)
     {
-        chipTooltip_.hide();
+        chipTooltip_->hide();
         if (isPointNearDivider(pt)) {
             draggingDivider_ = true;
             return newui::SyncReturn::Handled;
@@ -1316,7 +1313,7 @@ namespace CodeToolsVsix
     newui::SyncReturn PropertiesGrid::handleTreeMouseLeft(newui::View& /*sender*/, const newui::Point& /*pt*/,
         std::uint32_t /*btnMask*/, std::uint32_t /*keyMask*/)
     {
-        chipTooltip_.hide();
+        chipTooltip_->hide();
         return newui::SyncReturn::Ignored;
     }
 

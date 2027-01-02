@@ -140,6 +140,11 @@ namespace codetools
         return debugger_->active() || program_.running() || pending_.has_value() || hostWork_->busy();
     }
 
+    bool RunController::startsLaunchChoice() const
+    {
+        return alwaysLaunchChoice_ || build_->session().choices().empty();
+    }
+
     bool RunController::buildThere(const std::filesystem::path& built)
     {
         const std::shared_ptr<build::Backend> backend = build_->session().backend();
@@ -189,12 +194,12 @@ namespace codetools
         }
         notStarted_.clear();
         const build::BuildSession& session = build_->session();
-        if (!product.empty() && debugger_->active())
+        if ((!product.empty() || mode == Mode::Profile) && debugger_->active())
         {
-            say(product + " was not started: something is being debugged already (Shift+F5 stops it)");
+            say((product.empty() ? std::string("the program") : product) + " was not started: something is being debugged already (Shift+F5 stops it)");
             return;
         }
-        if (product.empty() && (alwaysLaunchChoice_ || session.choices().empty()))
+        if (product.empty() && startsLaunchChoice())
         {
             beginLaunchChoice(mode);
             return;
@@ -234,6 +239,8 @@ namespace codetools
         case ProductAction::Run:
             begin(Mode::Run, target);
             break;
+        case ProductAction::Profile:
+            break;   // ProfileController's: it calls profile()
         case ProductAction::Build:
             if (!build_->run(build::Action::Build, target, error))
             {
@@ -403,11 +410,21 @@ namespace codetools
         {
             if (target->type == "EFI application")
             {
+                if (pending.mode == Mode::Profile)
+                {
+                    say(target->name + " runs under QEMU, so it can't be profiled");
+                    return;
+                }
                 runUefi(pending.mode, target->name);
                 return;
             }
             if (build_->onHost())
             {
+                if (pending.mode == Mode::Profile)
+                {
+                    say(target->name + " is built on a host now, so it can't be profiled");   // chosen while this was built
+                    return;
+                }
                 if (!pending.byUser)
                 {
                     say("not started: only the user may start a program on a host");
@@ -456,6 +473,11 @@ namespace codetools
     void RunController::launch(Mode mode, const LaunchPlan& plan, const std::string& target, bool byUser)
     {
         const bool forLinux = remote::readProgram(plan.exe).has_value();
+        if (forLinux && mode == Mode::Profile)
+        {
+            say(plan.exe.filename().u8string() + " is a program for Linux, so it can't be profiled: only programs that run on this computer can");
+            return;
+        }
         if (forLinux && (!byUser || !hostWork_->connected()))
         {
             say(plan.exe.filename().u8string() + " is a program for Linux: " +
@@ -472,9 +494,9 @@ namespace codetools
             say("not started: something is being debugged already");   // started over MCP while the build ran
             return;
         }
-        if (mode == Mode::Run)
+        if (mode == Mode::Run || mode == Mode::Profile)
         {
-            runProgram(plan);
+            runProgram(plan, mode == Mode::Profile);
             return;
         }
         warnWithoutSymbols(plan.exe);
@@ -517,11 +539,12 @@ namespace codetools
         if (programOpen_)
         {
             programOpen_ = false;
+            programWaits_ = false;
             onProgramEnded(*this);
         }
     }
 
-    void RunController::runProgram(const LaunchPlan& plan)
+    void RunController::runProgram(const LaunchPlan& plan, bool suspended)
     {
         programEnded();   // the last one's end may still be on its way
         const std::uint64_t run = ++programRun_;
@@ -530,6 +553,8 @@ namespace codetools
         options.cwd = plan.cwd;
         options.env = plan.env;
         options.lowPriority = false;
+        options.suspended = suspended;
+        options.fullSpeed = suspended;   // recorded: Windows' power saving would make the times differ from one recording to the next
         options.maxLineBytes = kMaxLineBytes;
         options.oversizeLine = [](std::size_t bytes) {
             OutputController::appendProgram("(a line of " + std::to_string(bytes) + " bytes was left out)");
@@ -548,9 +573,9 @@ namespace codetools
         }
         std::string error;
         // The end is said on the process's thread, after its last line.
-        const auto ended = [this, run, loop = &newui::RunLoop::current(), name = programName_, started = std::chrono::steady_clock::now()](int code) {
+        const auto ended = [this, run, loop = &newui::RunLoop::current(), name = programName_](int code) {
             char seconds[32];
-            std::snprintf(seconds, sizeof(seconds), " (%.1f s)", std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+            std::snprintf(seconds, sizeof(seconds), " (%.1f s)", std::chrono::duration<double>(std::chrono::steady_clock::now() - programSince_.load()).count());
             const bool stopped = code == build::Process::kKilledExitCode;
             OutputController::appendProgram("== " + name + (stopped ? " stopped" : " exited with code " + exitText(code)) + seconds + " ==");
             loop->post(this, [this, run]() {   // withdrawn by shutdown()
@@ -561,15 +586,53 @@ namespace codetools
                 context_->commands->invalidate();
             });
         };
+        programSince_ = std::chrono::steady_clock::now();
         if (!program_.start(options, [](const std::string& line) { OutputController::appendProgram(line); }, ended, error))
         {
             say(error);
             return;
         }
         programOpen_ = true;
+        if (suspended)
+        {
+            programWaits_ = true;
+            context_->status("getting ready to record " + programName_ + "...");
+            context_->commands->invalidate();
+            onProgramSuspended(*this, plan.exe, program_.pid());
+            return;
+        }
+        programStarted();
+    }
+
+    void RunController::programStarted()
+    {
         onProgramStarted(*this, programName_, program_.pid());
         context_->status(programName_ + " started");
         context_->commands->invalidate();
+    }
+
+    bool RunController::resumeProgram()
+    {
+        if (!programWaits_)
+        {
+            return false;
+        }
+        programWaits_ = false;
+        programSince_ = std::chrono::steady_clock::now();
+        if (!program_.resume())
+        {
+            return false;   // killed: its end is on its way
+        }
+        programStarted();
+        return true;
+    }
+
+    void RunController::endSuspended()
+    {
+        if (programWaits_)
+        {
+            program_.kill();
+        }
     }
 
     void RunController::runBuiltThere(Mode mode, const build::TargetInfo& target)
@@ -663,13 +726,18 @@ namespace codetools
         runProgram(plan);
     }
 
-    void RunController::stop()
+    void RunController::cancelStart()
     {
         if (pending_)
         {
             dropStart("it was stopped");
             build_->session().cancel();
         }
+    }
+
+    void RunController::stop()
+    {
+        cancelStart();
         program_.kill();
         hostWork_->cancel();
         if (debugger_->active())

@@ -151,6 +151,11 @@ open(path: object, line: typing.SupportsInt | typing.SupportsIndex = 0, column: 
 output(max_chars: typing.SupportsInt | typing.SupportsIndex = 20000) -> str
 presets() -> list[codetools.Preset]
 problems(notes: bool = False) -> list[codetools.Problem]
+profile_list(timeout: float = 120) -> list[dict]
+profile_report(profile: str = '', function: str = '', start: float | None = None, end: float | None = None, system: bool = False, rows: int = 20, timeout: float = 120) -> dict
+profile_start(target: str = '', anyway: bool = False, wait: bool = True, timeout: float | None = None) -> str
+profile_state() -> str
+profile_stop(timeout: float = 120) -> str
 progress(fraction: typing.SupportsFloat | typing.SupportsIndex, message: str = '') -> None
 references(path: str, line: int = 0, column: int = 0, name: str = '', timeout: float = 120) -> dict
 remove_link(target: str, item: str, dry_run: bool = False) -> codetools.CMakeEdit

@@ -18,7 +18,7 @@
 
 namespace codetools
 {
-    ToolbarTray::ToolbarTray() : tooltip_(std::make_unique<CodeToolsVsix::HoverTooltip>())
+    ToolbarTray::ToolbarTray() : tooltip_(createOwned<CodeToolsVsix::HoverTooltip>())
     {
         setName("toolbarTray");
         setVisible(true);
@@ -316,8 +316,7 @@ namespace codetools
             if (!text.empty() && rootView() != nullptr)
             {
                 const newui::Point at = item.localToScreen(newui::Point(0.0f, item.bounds().size().height + kTooltipGap));
-                tooltip_->show(newui::win32::toHWND(rootView()->windowHandle()), static_cast<long>(at.x), static_cast<long>(at.y),
-                              newui::utf8ToWide(text));
+                tooltip_->show(item, at, text);
             }
             return true;   // once
         });

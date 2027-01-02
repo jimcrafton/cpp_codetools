@@ -40,10 +40,11 @@ do not replace them.
   exception) and most can be tested without a window.
 - **`newui`** is the author's own UI framework, in its own repository, checked out into `3rdparty/newui`.
 
-Three more programs ship beside `codetools.exe`:
+These programs ship beside `codetools.exe`:
 
 | Program | Job |
 |---|---|
+| `codetools_profile.exe` | Makes a `.ctprofile` of a CPU recording and lists the functions its time went to. The IDE starts it: DbgHelp, which it reads PDBs with, is the debugger's in the IDE's own process |
 | `codetools_mcp.exe` | Lets an MCP client talk to the running IDE: relays stdio to the IDE's named pipe |
 | `codetools_askpass.exe` | Started by git when it needs a password; asks the IDE to show the prompt |
 | `claude/python/python.exe` | The bundled CPython 3.13; runs the Claude panel's sidecar, and its DLL is embedded for scripting |

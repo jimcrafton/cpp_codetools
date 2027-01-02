@@ -142,6 +142,18 @@ TEST(McpPolicy, CreatingFilesTargetsAndProjects) {
     EXPECT_TRUE(McpPolicy::alwaysAsks("new_project"));
 }
 
+TEST(McpPolicy, ReadingProfilesAndMakingThem) {
+    for (const char* tool : {"profile_list", "profile_report"}) {
+        EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::ReadOnly) << tool;
+        EXPECT_FALSE(McpPolicy::asksFirst(tool)) << tool;
+    }
+    for (const char* tool : {"profile_start", "profile_stop"}) {   // as debug_launch and debug_stop
+        EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::Standard) << tool;
+        EXPECT_FALSE(McpPolicy::allows(tool, PolicyLevel::ReadOnly)) << tool;
+    }
+    EXPECT_FALSE(McpPolicy::allows("profile_attach", PolicyLevel::Standard)) << "not one yet";
+}
+
 TEST(McpPolicy, GitReadsAndOnlyACommitAsks) {
     for (const char* tool : {"git_status", "git_diff", "git_log", "git_blame"}) {
         EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::ReadOnly) << tool;

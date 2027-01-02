@@ -23,7 +23,7 @@ A feature is a `newui::Controller` owned by the root view. It keeps its state, i
 |---|---|
 | Shell | `CommandsController`, `DocumentsController`, `ExplorerController`, `OutputController`, `ToolbarsController`, `WorkspaceController`, `QuickPickController` |
 | Language | `CppLanguageController`, `BobLanguageController`, `LanguageCommandsController`, `ReferencesController`, `GoToController`, `FindInFilesController`, `FormatController`, `BobClassesController` |
-| Build and run | `BuildController`, `RunController`, `DebuggerController`, `ProgramUsageController` (`ide/profile/`: the Performance panel) |
+| Build and run | `BuildController`, `RunController`, `DebuggerController`, `ProgramUsageController` (`ide/profile/`: the Performance panel), `ProfileController` (Debug > Profile, and the kept profiles; the tab is `ProfileView`), `ProfileCodeController` (which template a function is of, its loops, where its lines are now), `ProfileHeatController` (its heat in the editors) |
 | Creating | `NewFileController`, `NewProjectController`, `AddTargetController` |
 | Git (`ide/git/`) | `GitController` (status), then one each for changes, diffs, editor marks, history, branches, conflicts, merges, the repository view and SSH keys |
 | Remote hosts (`ide/remote/`) | `HostsController` (the connection), `HostWorkController` (push, run on the host, the backend that builds there), `HostFolderController` (a folder that is on the host: its copy here), `HostConflictController` (its conflicts, in the merge editor) |
@@ -59,6 +59,22 @@ child window with its own `RootView`:
 | `CppEditor` | Every text file; its `FileKind` picks the language (C++, bob, CMake, Python or plain) |
 | `DesignerEditor` | `.newui` |
 | `ClassDiagramEditor` | `.ctdiagram` |
+| `ProfileEditor` (`ide/profile/`) | `.ctprofile` |
+
+`ProfileView` is what a profile's tab holds. `ProfileModel` has the profile, the selected time and the picked function, and every part shows it: the
+lists and the tree, and four views that draw themselves, `ProfileTimeline`, `FlameCanvas`, `CodeMapCanvas` and `CallBands`. Where those put things is worked out in
+`ProfileLayout`, which draws nothing, so tests check it. The timeline and the flame graph answer `onQueryContentSize`, so their `ScrollView` keeps them as
+large as its visible part and they draw only the rows in it. The code map fills its pane; its files (`ProfileModel::mapFiles`) are found only while it
+is shown (`setMapShown`), and its boxes only when it is painted.
+
+`ProfileHeatController` puts the numbers of the profile that was in front last beside the code: marks in the margin (`TextFoldingController::setHeatMarks`)
+and in the overview strip (`CppEditor::setHeatTicks`). It polls the tabs like `GitEditorController`, and counts on a thread, with `costOf` over a snapshot
+of the text. Which profile that is comes from `ProfileCodeController`, which also gives `ProfileModel` the templates, the hot loops and the code map's files, answers
+`CppLanguageController::onDescribing` with what a declaration cost, and opens a profile's lines (`DocumentsController::onOpenProfiled`). The counting is in
+`ProfileCode`. Which marks a file gets and what their tooltip says is in `ProfileHeat`, which needs no window.
+
+What Claude and Python read of a profile is made by `ProfileReport`, also without a window, from the file and not from a tab. `ProfileHostController` finds the
+file, hands it the editors' texts, and runs it on a thread.
 
 Diff, history and merge views are tabs too. A *hidden buffer* is an editor without a tab: an edit that touches many closed files
 keeps the extra ones there, unsaved, until the user saves or reviews them.
@@ -98,6 +114,13 @@ never overwritten.
 Colors in `.newui` files are given as roles (`backgroundRole`, `textRole`, `borderRole`), which are read again when Windows switches
 between light and dark. A color literal, or a role's name used as a color, is read once and stays wrong after a switch.
 Editor colors are described in [fonts-and-colors.md](../fonts-and-colors.md).
+
+### Tooltips
+
+A view that draws its own parts says things about them with a `CodeToolsVsix::HoverTooltip`: `createOwned<HoverTooltip>()` in the
+constructor, then `show(view, screenPoint, text)` and `hide()`. Its window is a newui `PopupTool` that Windows looks through for the mouse, so
+it never takes a click or the focus. Nothing tells a view that its tab was hidden or that a dialog came up, and then no mouse-leave comes. Hiding on
+leave is enough for most views; `CppEditor::showTooltip` and `ProfileTip` also watch the pointer with a timer. GUI tests read it with `App::tooltipText()`.
 
 ## Shutdown
 

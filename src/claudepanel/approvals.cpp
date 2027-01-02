@@ -39,7 +39,8 @@ Approvals::Decision Approvals::decide(const Request& request) {
                      "diagram_edit", "find_references", "rename_symbol", "workspace_symbols",
                      "search_files", "run_script", "script_status", "script_cancel", "new_file",
                      "add_target", "new_project", "project_templates", "terminal_run",
-                     "terminal_output", "terminal_cancel", "git_status", "git_diff", "git_log", "git_blame", "git_commit"})) {
+                     "terminal_output", "terminal_cancel", "git_status", "git_diff", "git_log", "git_blame", "git_commit",
+                     "profile_list", "profile_report"})) {
         return {Rule::Allow, {}, {}};
     }
     if (among(tool, {"build_select", "build_configure", "build_run"})) {
@@ -47,7 +48,8 @@ Approvals::Decision Approvals::decide(const Request& request) {
     }
     if (among(tool, {"debug_launch", "debug_stop", "debug_continue", "debug_step_over", "debug_step_into",
                      "debug_step_out", "debug_run_to", "debug_break", "debug_set_breakpoint",
-                     "debug_set_data_breakpoint", "debug_remove_breakpoint", "debug_enable_breakpoint"})) {
+                     "debug_set_data_breakpoint", "debug_remove_breakpoint", "debug_enable_breakpoint",
+                     "profile_start", "profile_stop"})) {
         return {Rule::AskOnce, kDebugGroup, {}};
     }
     if (tool == "run_command" && request.commandSafe) {
@@ -160,6 +162,12 @@ std::string Approvals::action(const Request& request) {
     if (tool == "debug_launch") {
         return "start debugging";
     }
+    if (tool == "profile_start") {
+        return "build a program and record its CPU use";
+    }
+    if (tool == "profile_stop") {
+        return "end a recording";
+    }
     if (request.group == kDebugGroup) {
         return "control the debugger (" + tool + ")";
     }
@@ -180,7 +188,7 @@ std::string Approvals::detail(const Request& request) {
 
 std::string Approvals::scope(const Request& request) {
     if (request.rule == Rule::AskOnce) {
-        return std::string("Covers ") + (request.group == kBuildGroup ? "configuring and building" : "running the debugger") +
+        return std::string("Covers ") + (request.group == kBuildGroup ? "configuring and building" : "running the debugger and recording profiles") +
                "; Always is for this folder, kept in your profile.";
     }
     if (request.outsideFolder) {

@@ -34,6 +34,9 @@ namespace codetools
         void outline(const CodeToolsVsix::SymbolPlace& place, SymbolsHandler handler) override;
         void workspaceSymbols(SymbolsHandler handler) override;
 
+        // Query (USR, more): more to say about a declaration, under what the compiler says when the pointer rests on its name.
+        newui::Delegate<CppLanguageController, const std::string&, std::string&> onDescribing;
+
         bool handles(const CodeToolsVsix::CppEditor& editor) const override;
         bool goToDefinition(CodeToolsVsix::CppEditor& editor, const std::string& path) override;
 

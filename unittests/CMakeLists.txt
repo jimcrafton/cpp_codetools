@@ -84,6 +84,7 @@ add_executable(lex_tests
     lex/lexer_base_tests.cpp
     lex/json5_lexer_tests.cpp
     lex/cpp_lexer_tests.cpp
+    lex/cpp_loops_tests.cpp
     lex/json5_parser_tests.cpp
     lex/json5_edit_tests.cpp
     lex/json5_diff_tests.cpp
@@ -118,9 +119,19 @@ add_executable(usage_load fixtures/usage_load/usage_load.cpp)
 add_dependencies(cppbuild_tests usage_load)
 target_compile_definitions(cppbuild_tests PRIVATE USAGE_LOAD_EXE="$<TARGET_FILE:usage_load>")
 
-# profile_tests - the usage sampler and its history, with made-up readings.
-add_executable(profile_tests test_usage_sampler.cpp test_usage_history.cpp)
+# profile_tests - the usage sampler and its history, and the joining and counting of a CPU recording, with made-up readings and events.
+add_executable(profile_tests test_usage_sampler.cpp test_usage_history.cpp test_profile_trace.cpp test_profile_aggregate.cpp)
 target_link_libraries(profile_tests PRIVATE profile GTest::gtest_main)
+
+# profile_read_tests - recordings as files, and a real one of a program with known shares (skipped without Visual Studio's collector).
+add_subdirectory(fixtures/profile_load)
+add_executable(profile_read_tests test_profile_recording.cpp tempfolder.h)
+target_link_libraries(profile_read_tests PRIVATE profile_read cppbuild GTest::gtest_main)
+add_dependencies(profile_read_tests profile_load usage_load)
+target_compile_definitions(profile_read_tests PRIVATE PROFILE_LOAD_EXE="$<TARGET_FILE:profile_load>" OTHER_PDB="$<TARGET_PDB_FILE:usage_load>")
+if(MSVC)
+    target_compile_options(profile_read_tests PRIVATE /utf-8)
+endif()
 
 # remote_tests - the hosts of docs/remote-host-plan.md, against WSL when there is one (wslssh.h: over ssh too).
 add_executable(remote_tests test_remote.cpp test_remote_git.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_folder.cpp test_remote_copy.cpp test_remote_build.cpp test_remote_link.cpp test_remote_debug.cpp test_remote_bob_debug.cpp test_remote_terminal.cpp test_remote_cores.cpp test_remote_headers.cpp remotehost.h remotescreen.h tempfolder.h wslssh.h)
@@ -196,18 +207,26 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_fuzzy_matcher.cpp ../ide/FuzzyMatcher.cpp
     test_quick_pick.cpp ../ide/QuickPickModel.cpp
     test_references_model.cpp ../ide/ReferencesModel.cpp ../extension/NativeEditControls/SymbolQueries.cpp
+    test_profile_recorder.cpp ../ide/profile/ProfileRecorder.cpp ../ide/profile/ProfileStore.cpp
+    test_profile_layout.cpp test_profile_model.cpp ../ide/profile/ProfileModel.cpp ../ide/profile/ProfileSource.cpp ../ide/profile/ProfileLayout.cpp
+    test_profile_code.cpp ../ide/profile/ProfileCode.cpp ../ide/profile/ProfileHeat.cpp
+    test_profile_report.cpp ../ide/profile/ProfileReport.cpp
+    test_profiling_build.cpp ../ide/profile/ProfilingBuild.cpp ../src/dbg/codeview.cpp
     test_program_usage_model.cpp ../ide/profile/ProgramUsageModel.cpp ../ide/profile/UsageText.cpp
     test_usage_marks.cpp ../ide/profile/OutputMarks.cpp ../ide/profile/UsageReport.cpp
     test_file_search.cpp ../ide/FileSearch.cpp
     test_diff_text.cpp ../ide/git/DiffText.cpp ../ide/git/Declarations.cpp
     test_history_model.cpp ../ide/git/HistoryModel.cpp
     test_merge_result_model.cpp ../ide/git/MergeResultModel.cpp
-    test_toolbars.cpp ../ide/CommandsController.cpp ../ide/ToolbarTray.cpp ../ide/ToolbarsController.cpp)
+    test_toolbars.cpp ../ide/CommandsController.cpp ../ide/ToolbarTray.cpp ../ide/ToolbarsController.cpp ../extension/NativeEditControls/HoverTooltip.cpp)
 target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/include" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(ide_tests PRIVATE newui profile paths cppbuild classmodel claudepanel cmakemodel lex git remote cpptools cpptools_codegen GTest::gtest_main)
+target_link_libraries(ide_tests PRIVATE newui bcrypt profile paths cppbuild classmodel claudepanel cmakemodel lex git remote cpptools cpptools_codegen GTest::gtest_main)
 cpptools_copy_libclang_dll(ide_tests)
 add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours
+add_executable(profile_stub fixtures/profile_stub.cpp)   # test_profile_recorder: the collector and codetools_profile
+add_dependencies(ide_tests profile_stub profile_load codetools_profile)
 target_compile_definitions(ide_tests PRIVATE COLOUR_TEST_EXE="$<TARGET_FILE:paths_tests>"
+    PROFILE_STUB_EXE="$<TARGET_FILE:profile_stub>" PROFILE_LOAD_EXE="$<TARGET_FILE:profile_load>" PROFILE_TOOL_EXE="$<TARGET_FILE:codetools_profile>"
     TERMINAL_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/terminal"
     IDE_TEST_TEMPLATES="${CMAKE_SOURCE_DIR}/ide/Resources/templates" NEWUI_TEST_ROOT="${newui_SOURCE_DIR}" BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
 if(MSVC)
@@ -281,6 +300,7 @@ add_executable(nativeeditcontrols_tests
     test_member_edit_backend.cpp
     test_delegate_chips.cpp
     test_issue_peek.cpp
+    test_hover_tooltip.cpp
     test_include_graph_layout.cpp
     test_font_catalog.cpp
     test_fonts_model.cpp

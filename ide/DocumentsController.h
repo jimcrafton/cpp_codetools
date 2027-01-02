@@ -4,6 +4,8 @@
 
 #include <DocumentTabs.h>
 
+#include <profile/profile.h>
+
 #include <newui/controllers.h>
 #include <newui/delegate.h>
 
@@ -67,6 +69,8 @@ namespace codetools
         CodeToolsVsix::NativeEditor* openNewText(const std::wstring& path, const std::wstring& text);
         // open(), with the caret at line:column (1-based).
         CodeToolsVsix::NativeEditor* openAt(const std::wstring& path, std::size_t line, std::size_t column);
+        // As a tab behind the one that is looked at, which keeps the focus.
+        CodeToolsVsix::NativeEditor* openInBackground(const std::wstring& path);
         // Tints lines (a jump target) in an open C++ editor; "line:column:endLine:endColumn" when both columns are known.
         static void highlight(CodeToolsVsix::NativeEditor& editor, std::size_t line, std::size_t endLine, std::size_t column = 0, std::size_t endColumn = 0);
         bool saveActive();
@@ -114,6 +118,8 @@ namespace codetools
         newui::Delegate<DocumentsController, CodeToolsVsix::NativeEditor&, const std::wstring&, std::string&> onBeforeSave;
         // A document was written to disk (UTF-8 path).
         newui::Delegate<DocumentsController, const std::string&> onSaved;
+        // From a Profile tab (its path): go to a line of a source file, as that was compiled.
+        newui::Delegate<DocumentsController, const std::wstring&, const profile::Profile::SourceFile&, std::size_t> onOpenProfiled;
         // An editor was made for a tab; the tab has it by the next turn of the run loop.
         newui::Delegate<DocumentsController> onEditorCreated;
         // The C++ file in the selected tab changed.

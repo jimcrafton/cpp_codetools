@@ -67,11 +67,27 @@ cmake --build out\ninja\ninja-profile --target codetools
 python tools\profile\profile_ide.py open 10mb       # opening until quiet; sends no input
 python tools\profile\profile_ide.py typing 10mb     # 3 x 40 letters, 33 ms apart, at the top; takes the mouse and keyboard
 python tools\profile\profile_ide.py report out\profile\<folder>      # the tables again
+
+# The functions and their lines, without xperf (target codetools_profile). --inlined: inlined functions on their own; --by total; --json;
+# --hide-system: time in Windows and the C++ libraries is that of the function that called them
+out\ninja\ninja-profile\codetools_profile.exe report out\profile\<folder>\recording.diagsession
+# One program's part of it, to keep: a few MB at most, needs no PDB, and report reads it in a moment
+out\ninja\ninja-profile\codetools_profile.exe convert out\profile\<folder>\recording.diagsession --out typing.ctprofile
 ```
 
 It needs Visual Studio (its `VSDiagnostics.exe` records, without administrator rights; `wpr` needs them), the Windows Performance Toolkit (`xperf` turns the
 recording into text, with the symbols of the build's PDB), and `pip install pillow psutil`. A recording is about 130 MB, in `out\profile\`, not in git; its `recording.diagsession`
 opens in Visual Studio too. The files and the typing are those of `editor_bench.py`, whose "picture is final" figure this explains; `codetools_bench_gui` cannot be told to do that step only.
+
+**Looking at a profile** (2026-12-30): a made-up one of 2 million samples, 200,000 places in the call tree and 5,000 functions, in a Release build, by
+`profile_tests --gtest_filter=*TwoMillion*`. The target for a new selection is 200 ms; the test fails above it.
+
+| Step | When | Time |
+|---|---|---|
+| Call tree | Once for each setting of "hide system code" and "inlined" | 82 ms |
+| All numbers for a selection | Each new selection | 6 to 17 ms |
+| Callers and callees of a function | Each function picked | 0.6 ms |
+| Threads over time, 1,000 parts | Once for each width | 11 ms |
 
 ## Against other editors
 

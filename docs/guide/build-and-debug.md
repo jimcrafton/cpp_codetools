@@ -80,6 +80,84 @@ codetools looks for the programs a debugged program starts every two seconds, an
 
 Ask Claude about it, such as "does memory keep growing while this runs?": it reads the same numbers.
 
+## See where a program spends its time
+
+**Debug > Profile** (Alt+F2), or **Profile** in the menu of a program in the Products tab, builds the program and records its CPU use from its first
+instruction. Getting ready takes about two seconds. The recording ends when the program does, when you choose **Debug > Stop Profiling** (Shift+Alt+F2), or
+after five minutes (**Performance > Longest profile** in the options). After Stop Profiling the program goes on running; Shift+F5 ends it.
+
+A few seconds later the profile opens as a tab. Programs yours starts are not in it.
+
+- **The timeline** has a lane for each thread, the busiest first; higher is busier. Drag across it to look at that part of the time only: everything
+  below follows. Escape or **Clear** goes back to all of it.
+- **The functions**, by the time they took: **Own** is time in the function itself, **Total** includes what it called, **Samples** says how often it was
+  seen (four times a millisecond while it runs). Click a heading to sort. Rows with fewer than 10 samples are faint: too few to say much.
+- **The call tree** under them is open along the path that took the most time. **Flame Graph** shows the same as a picture: each box is a function,
+  under the one that called it, and as wide as its share of the time. The order from left to right is by time spent, not by when it ran. Click a box to
+  zoom in, Backspace goes back. Colors tell modules apart.
+- **Code Map** shows where in the project the time went: each source file is a box in the box of its folder, and the darker it is, the more of the time
+  went to its own code.
+  - **Lines** makes files as large as they are long, so you also see the ones that took no time. **Time** makes them as large as their time.
+  - Click a file to list only its functions; **Clear** lists all again. Double-click it, or press Enter, to open its hottest line.
+  - Click a folder to zoom in on it, and the title at the top to go up again. Backspace goes back, and the arrow keys go from file to file.
+  - Sizes compare well within a folder; between folders only about, as their titles take room. Files too small to see are one box, such as `23 more`.
+  - Your project's files come from the folder's index, so they can take a moment after opening it. Files of libraries appear when the profile has them.
+  - Time without a known source file isn't on the map; the line above it says how much that is.
+- **The function you pick** is at the right, with who called it and where its time went: as **Bands**, or all of them as **Lists**. Click one to go to it.
+- **Rest the pointer** on a function, a box or a band for its full name and numbers.
+- **Double-click** a function, or press Enter, to open its hottest line, where it is now if you have edited the file since. The status bar says so when
+  that line itself was changed.
+- **A template's instances** are one row with all their time, like `sum<...> (3 instances)`. Click its arrow, or press Right and Left, to see each. The
+  details are then those of the hottest one. This needs the folder's index, so it can take a moment after opening the folder.
+- **Hot loops**, in the details, are the loops of the picked function that cost most. Click one to go to it.
+- **Hide System Code** is on at first: time in Windows and the C++ libraries counts for the function of yours that called them. Time that no function of
+  yours caused is the row `(no caller of yours)`.
+- **Search functions** looks in names, files and modules.
+
+While a profile is open, the editors show it beside the code:
+
+- **A strip and a percentage** in the margin say what a line cost with everything it calls, from 0.5% of the CPU time. A loop has a bracket over its lines
+  and the sum of all of it. The strip at the right has a tick for each hot line. Rest the pointer on a percentage for its samples and the recording's date.
+- It is the profile whose tab you looked at last. Select a part of its timeline, and the editors show that part. Close its tab, and the heat goes.
+- It moves with the code as you type. A line you change loses its heat, as its cost is no longer known.
+- If the version of a file that was compiled can't be found any more, there is no heat, and a line above the editor says so.
+- **Debug > Heat in Editors** turns it off and on.
+- **Rest the pointer on a function's name** in C++ code to see what it cost, such as "4.1% of the last profile, called mostly from paint".
+
+While it is recorded, a program runs at full speed: Windows otherwise slows down programs that have no window in front, and two recordings would be
+hard to compare. Other work on the computer, such as a build, still makes the times longer. A program that works in the background can be slower in everyday use than its profile says. The percentages hardly change.
+
+In optimized code a single line is approximate: the compiler mixes neighbouring lines. The sum of a loop is safer.
+
+**Debug > Open Profile...** lists the profiles kept for the folder. A `.ctprofile` also opens from the explorer or with File > Open File.
+
+A profile needs an optimized build with debug information: a Debug build spends its time in other places, and without a PDB there are no
+function names. If the selected CMake preset isn't like that, codetools asks first:
+
+- **Add Profiling Preset** adds one that inherits the selected preset, but is Release with symbols and has a build folder of its own. It goes into
+  `CMakeUserPresets.json`, your own presets, which you usually don't commit. If the project has a preset that fits, the button is
+  **Use That Preset**. Either way it becomes the selected preset, and its first build is a full one.
+- **Record Anyway** records this build. The profile says above its results what to be careful about.
+
+In a bob folder nothing is asked; the profile says so when it was built with `-O0` or has no PDB.
+
+Each profile is kept as a `.ctprofile` file with the folder's private state, in
+`%LOCALAPPDATA%\codetools\workspaces\<folder>\profiles\`; Output's IDE tab gives its full name. The newest 20 stay; rename one to keep it
+longer. Sources you hadn't committed when you profiled are copied to a `.sources` folder of the same name, so that their lines can still be found
+after you edit them; they are deleted with the profile, so rename both. The profile itself has no source text. It holds the paths of your source files, so think of that before you pass one on. `latest.diagsession` is the raw recording of the last
+one; Visual Studio opens it.
+
+This needs Visual Studio with its C++ tools and profiling tools on this computer (tested with 2026). Programs on a host, and programs for Linux, can't be profiled.
+After Run on Host, pick **This computer** in the Build Host toolbar first.
+
+**Claude can do this too.** Ask it "why is this slow?". It builds and records a program of the open folder with the launch settings you gave it, then reads the
+hottest functions, files and loops, and the lines of a function with their source text. After a change it can record again and tell you what that brought.
+
+- You see the recording as if you had started it, and can stop it. The profile opens as a tab behind the one you are working in.
+- It is asked for like the debugger: the Claude panel asks you once in a conversation, other MCP clients need the Standard policy.
+- No dialog opens for it. A build whose numbers would mislead is refused, unless Claude asks for that build anyway; it never adds a preset.
+- It can't stop a recording that you started.
+
 ## Make an installer
 
 1. Set the path to `winstaller.exe` in Options.

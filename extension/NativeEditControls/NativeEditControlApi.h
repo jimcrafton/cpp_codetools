@@ -47,7 +47,8 @@ enum class DocumentType : int32_t
     ClassDiagram = 3, // ClassDiagramEditor - a .ctdiagram (the codetools IDE only).
     Diff = 4, // Two versions of a file, no file itself (the codetools IDE only: ide/git/DiffView).
     History = 5, // A repository's commits, no file (the codetools IDE only: ide/git/HistoryView).
-    Merge = 6 // A file's merge conflicts being settled (the codetools IDE only: ide/git/MergeView).
+    Merge = 6, // A file's merge conflicts being settled (the codetools IDE only: ide/git/MergeView).
+    Profile = 7 // A .ctprofile (the codetools IDE only: ide/profile/ProfileView).
 };
 
 // Creates a new CppEditorControl - a real newui::RootView (standalone, no Application/Frame) -

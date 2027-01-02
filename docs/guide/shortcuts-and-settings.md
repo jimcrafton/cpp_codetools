@@ -51,6 +51,7 @@
 | Toggle breakpoint | F9 |
 | Enable or disable breakpoint | Ctrl+F9 |
 | CPU and memory of the program | View > Performance (no key) |
+| Record where it spends its time | Alt+F2; Shift+Alt+F2 stops |
 
 **Git**
 
@@ -58,6 +59,15 @@
 |---|---|
 | Next, previous change in the file | Alt+F5, Shift+Alt+F5 |
 | Next, previous change in a diff, or conflict | F7, Shift+F7 |
+
+**Profiles**
+
+| Command | Keys |
+|---|---|
+| All of the time again | Escape |
+| Flame graph: caller, hottest call, neighbors | Up, Down, Left and Right |
+| Flame graph: zoom in, back, all the way out | Space, Backspace, Home |
+| Open the source | Enter |
 
 In the Terminal, Ctrl with a letter goes to the shell instead. Keys for [class diagrams](explorer-and-diagrams.md#class-diagrams) and
 [the Designer](designer.md) are on their own pages.
@@ -105,6 +115,8 @@ Only what you changed needs to be there:
 | `performance.countObjects` | `false` | Counts threads, handles, GDI and USER objects there. From the next start |
 | `performance.markOutput` | Empty | A regular expression: output lines that match get a mark there. From the next start |
 | `performance.readingsPerSecond` | `4` | How often the Performance panel measures, 1 to 10. From the next start |
+| `performance.longestProfileMinutes` | `5` | Debug > Profile stops recording after this, 1 to 60 |
+| `performance.heatInEditors` | `true` | While a profile is open, shows in the margin what lines and loops cost |
 | `remote.copies` | Empty | Where copies of folders on hosts go. Empty: `%LOCALAPPDATA%\codetools\hosts` |
 | `remote.coreDumps` | `false` | A program run on a host without the debugger may leave a core dump when it crashes |
 | `remote.programsInTerminal` | `true` | A program on a host runs in the Terminal panel, where you can type to it. `false`: its output goes to Output or the Debug console |

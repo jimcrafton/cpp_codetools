@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 COMPONENTS = ("codetools", "python")
 # One of each kind of thing the IDE looks for beside its exe.
-REQUIRED = ["codetools.exe", "codetools_mcp.exe", "codetools_askpass.exe", "winstaller.exe", "libclang.dll", "dbgeng.dll", "dbgmodel.dll", "msvcp140.dll", "vcruntime140.dll",
+REQUIRED = ["codetools.exe", "codetools_mcp.exe", "codetools_askpass.exe", "codetools_profile.exe", "winstaller.exe", "libclang.dll", "dbgeng.dll", "dbgmodel.dll", "msvcp140.dll", "vcruntime140.dll",
             "vcruntime140_1.dll", "Resources/codetools.newui", "Resources/explorer.newui", "Resources/textinputdialog.newui",
             "Resources/templates/console/template.json5", "clang/include/stddef.h", "clang/include/immintrin.h"]
 UNWANTED = re.compile(r"\.(pdb|ilk|lib|exp|bak)$|(^|/)__pycache__(/|$)|_tests?\.exe$|^testharness|(^|/)claude\.exe$", re.IGNORECASE)

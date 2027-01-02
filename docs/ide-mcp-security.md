@@ -260,6 +260,7 @@ three levels, set in `settings.json5`, applied in `McpController::call` before d
 | standard | also `run_script` (asked every time, see "Scripts") and `script_cancel`; `script_status` is read-only |
 | standard | also `new_file`, `add_target` and `new_project` (see "Creating"); `project_templates` is read-only |
 | standard | also `terminal_run` (asked every time unless the user always allows that command, see "Commands") and `terminal_cancel`; `terminal_output` is read-only |
+| standard | also `profile_start` and `profile_stop` (see "Profiles"); `profile_list` and `profile_report` are read-only |
 | full | adds `open_folder` without confirmation, `run_command` for every command, `debug_execute`, memory writes |
 
 `run_command` at standard: only commands whose registry entry is marked safe for MCP (a flag on the command, false by
@@ -324,6 +325,23 @@ What one Allow covers (2026-12-24):
   bar has the branch, the message and the files, which Output lists in full. If other files would go in by the time of the answer,
   nothing is committed. A file's content may still change between the two.
 - No tool fetches, pulls, pushes, discards, or switches branches, and `run_command` refuses those commands: they are the user's.
+
+**Profiles (2026-12-31).**
+- `profile_list` and `profile_report` are read-only. They read the profiles kept for the open folder and `.ctprofile` files in it
+  (`McpPolicy::resolvesUnder`); any other path is refused, not asked about. `profile` is in the path table.
+- **A `.ctprofile` can come from anyone and names any source path it likes.** `profile_report` reads and shows source text only of files in the open
+  folder; of others it gives the line as it was compiled and says why.
+- **The IDE itself reads a profile's sources from a drive only** (`mayRead`, links followed): a share, device path or relative path counts as missing. Before, opening
+  a profile that named `\\server\...` would have sent the user's Windows sign-in to that host.
+- Function names, paths and source text are data from files; the tool's description says so to the client.
+- **`profile_start` is standard and asks nothing**, as `build_run` and `debug_launch`: together those already build and run the folder's code. It takes a
+  target's name only, no path, arguments or environment: it runs what Debug > Profile would, with the user's launch settings and their checks
+  (`makeLaunchPlan`). In a folder with nothing to build it is refused, since Debug > Profile would then start the last program of Start Debugging....
+  The Claude panel asks once, in the debugger's group.
+- It opens no dialog and adds or selects no preset; a build that would mislead is refused with the reason unless `anyway` is set.
+- `profile_stop` ends only a recording that `profile_start` began. The commands `profile.start` and `profile.stop` stay the user's.
+- Nothing on a host: a folder that is built there is refused, and so is a program for Linux built here.
+- There is no `profile_attach`.
 
 **Commands (2026-12-24, feature 38 TM-3).** `terminal_run` runs a command line in the Terminal panel's "Claude" tab. It asks at
 every level, full included (`McpPolicy::alwaysAsks`), on the IDE's bar: the whole command, the profile and the folder, with

@@ -6,6 +6,7 @@
 #include "git/DiffView.h"
 #include "git/HistoryView.h"
 #include "git/MergeView.h"
+#include "profile/ProfileView.h"
 
 #include <ClassDiagramEditor.h>
 #include <ClassEdits.h>
@@ -61,6 +62,10 @@ namespace codetools
             else if (type == DocumentType::Merge)
             {
                 editor = std::make_unique<MergeEditor>(parent);
+            }
+            else if (type == DocumentType::Profile)
+            {
+                editor = std::make_unique<ProfileEditor>(parent);
             }
             else if (type == DocumentType::History)
             {
@@ -201,6 +206,17 @@ namespace codetools
                 connect(diagram->view()->onMemberTextWanted, [this](ClassDiagramView&, const std::string& classId, const std::string& memberId,
                                                                     MemberText what, std::string& text) {
                     text = classEdits_->memberText(classId, memberId, what);
+                    return newui::SyncReturn::Handled;
+                });
+            }
+            if (auto* profile = dynamic_cast<ProfileEditor*>(editor.get()); profile != nullptr && profile->view() != nullptr)
+            {
+                connect(profile->view()->onOpenSource, [this, profile](ProfileView&, const profile::Profile::SourceFile& file, std::size_t line) {
+                    onOpenProfiled(*this, profile->currentPath(), file, line);
+                    return newui::SyncReturn::Handled;
+                });
+                connect(profile->view()->onOpenLine, [this](ProfileView&, const profile::Profile::SourceFile& file, std::size_t line) {
+                    openAt(std::filesystem::u8path(file.path).make_preferred().wstring(), line, 1);
                     return newui::SyncReturn::Handled;
                 });
             }
@@ -471,6 +487,10 @@ namespace codetools
         {
             return DocumentType::ClassDiagram;
         }
+        if (extension == ProfileEditor::kExtension)
+        {
+            return DocumentType::Profile;
+        }
         return DocumentType::CppSource;
     }
 
@@ -558,6 +578,11 @@ namespace codetools
     NativeEditor* DocumentsController::open(const std::wstring& path)
     {
         return openAt(path, 0, 0);
+    }
+
+    NativeEditor* DocumentsController::openInBackground(const std::wstring& path)
+    {
+        return tabs_->openInBackground(path, typeFor(path));
     }
 
     NativeEditor* DocumentsController::openAt(const std::wstring& path, std::size_t line, std::size_t column)

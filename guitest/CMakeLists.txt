@@ -4,7 +4,7 @@
 # them. Run it directly:  build\guitest\Debug\guitest_tests.exe
 add_library(guitest_driver STATIC GuiDriver.cpp GuiDriver.h DisplayScale.cpp DisplayScale.h)
 target_include_directories(guitest_driver PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(guitest_driver PUBLIC psapi)   # App::processUse
+target_link_libraries(guitest_driver PUBLIC psapi dwmapi)   # App::processUse, App::dragCornerBy
 
 add_executable(guitest_tests guitest_tests.cpp)
 target_link_libraries(guitest_tests PRIVATE guitest_driver GTest::gtest_main)
@@ -36,6 +36,7 @@ add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp co
     codetools_references_tests.cpp
     codetools_goto_tests.cpp
     codetools_performance_tests.cpp
+    codetools_profile_tests.cpp
     codetools_toolbar_tests.cpp
     codetools_format_tests.cpp codetools_editing_tests.cpp
     codetools_newfile_tests.cpp
@@ -49,8 +50,8 @@ add_executable(codetools_guitests codetools_tests.cpp codetools_mcp_tests.cpp co
     codetools_theme_tests.cpp)
 # unittests: wslssh.h, the host the remote tests connect to.
 target_include_directories(codetools_guitests PRIVATE "${CMAKE_SOURCE_DIR}/unittests")
-# mcp: the MCP tests talk to the IDE over its pipe as a client would.
-target_link_libraries(codetools_guitests PRIVATE guitest_driver GTest::gtest_main mcp dwmapi)
+# mcp: the MCP tests talk to the IDE over its pipe as a client would. cppbuild: the profile tests ask Visual Studio's collector.
+target_link_libraries(codetools_guitests PRIVATE guitest_driver GTest::gtest_main mcp cppbuild profile dwmapi bcrypt)
 add_dependencies(codetools_guitests codetools cppdebug_fixture cppdebug_fixture_dll fake_sidecar)
 target_compile_definitions(codetools_guitests PRIVATE CODETOOLS_EXE="$<TARGET_FILE:codetools>"
     # the class view test opens this repo itself

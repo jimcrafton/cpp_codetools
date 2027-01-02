@@ -543,6 +543,11 @@ TEST_F(HostsGui, AProgramOfAHostFolderIsBuiltAndDebuggedThere) {
     ASSERT_TRUE(says(app, "tiny [Here]: 0 files copied from Here, 0 sent there"));
     app.key(VK_F5, true);
     EXPECT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return app.textOf("programText").find("== tiny exited with code 5") != std::string::npos; })) << app.textOf("programText") << "\n" << app.textOf("outputText");
+
+    // It can't be built here, so Debug > Profile doesn't suggest it.
+    app.key(VK_F2, false, false, true);
+    EXPECT_TRUE(says(app, "programs built on Here can't be profiled"));
+    EXPECT_EQ(app.textOf("outputText").find("Pick This computer"), std::string::npos) << app.textOf("outputText");
 }
 
 // RH-6e: "changes, commit, history and a push with a passphrase work on a host folder", with git there.
@@ -701,6 +706,12 @@ TEST_F(HostsGui, AProgramBuiltOnTheHostIsDebuggedAndRunThere) {
         return output.find("seven is 7") != std::string::npos && output.find("== tiny exited with code 5") != std::string::npos;
     })) << app.textOf("programText") << "\n" << app.textOf("outputText");
 
+    // Debug > Profile starts nothing there.
+    const std::string before = app.textOf("programText");
+    app.key(VK_F2, false, false, true);
+    EXPECT_TRUE(says(app, "programs built on Here can't be profiled"));
+    EXPECT_EQ(app.textOf("programText"), before);
+
     // Stopped with Shift+F5: nothing is left there.
     app.key(VK_F5);
     ASSERT_TRUE(debugger(app, "main.cpp:4")) << app.textOf("debugStatus");
@@ -767,6 +778,11 @@ TEST_F(HostsGui, RunOnHostBuildsACMakeProjectThere) {
         return output.find("built there") != std::string::npos && output.find("== tiny exited with code 5") != std::string::npos;
     })) << app.textOf("programText") << "\n" << app.textOf("outputText") << "\n" << app.textOf("buildOutput");
     EXPECT_EQ(app.textOf("buildHost"), "Here");
+
+    // The next Debug > Profile says how to get back.
+    app.key(VK_F2, false, false, true);
+    EXPECT_TRUE(says(app, "programs built on Here can't be profiled"));
+    EXPECT_TRUE(says(app, "Pick This computer in the Build Host toolbar first"));
 }
 
 // A program that reads its input, in the Terminal panel: without the debugger, and with it.

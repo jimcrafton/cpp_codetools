@@ -144,6 +144,15 @@ namespace codetools
                 run(id);
                 return newui::SyncReturn::Handled;
             };
+            if (checked(id).has_value())
+            {
+                const auto tick = [this, item, id = id]() { item->setChecked(checked(id).value_or(false)); };
+                tick();
+                connect(onStateChanged, [tick](CommandsController&) {
+                    tick();
+                    return newui::SyncReturn::Ignored;
+                });
+            }
         }
         return missing;
     }

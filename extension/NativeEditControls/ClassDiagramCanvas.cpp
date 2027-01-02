@@ -213,6 +213,7 @@ namespace CodeToolsVsix
         setVisible(true);
         setAcceptsFocus(true);
         model_ = createOwned<ClassDiagramModel>();
+        rowTooltip_ = createOwned<HoverTooltip>();
         connect(model_->onChanged, [this](newui::Model& sender) { return handleModelChanged(sender); });
         onMouseDown.add(this, &ClassDiagramCanvas::handleMouseDown);
         onMouseMove.add(this, &ClassDiagramCanvas::handleMouseMove);
@@ -222,7 +223,7 @@ namespace CodeToolsVsix
         onKeyDown.add(this, &ClassDiagramCanvas::handleKeyDown);
         // The row's problems tip goes when the pointer leaves (it is a topmost window; another tab would keep it up).
         onMouseLeft.add([this](newui::View&, const newui::Point&, std::uint32_t, std::uint32_t) {
-            rowTooltip_.hide();
+            rowTooltip_->hide();
             return newui::SyncReturn::Ignored;
         });
 
@@ -247,7 +248,7 @@ namespace CodeToolsVsix
 
     void ClassDiagramCanvas::beforeDestruction()
     {
-        rowTooltip_.hide();
+        rowTooltip_->hide();
         if (newui::RunLoop::current()) {
             newui::RunLoop::current().cancelPosts(this);
         }
@@ -369,7 +370,7 @@ namespace CodeToolsVsix
     newui::SyncReturn ClassDiagramCanvas::handleMouseDown(newui::View&, const newui::Point& point, std::uint32_t buttons, std::uint32_t)
     {
         cancelTypeClick();
-        rowTooltip_.hide();
+        rowTooltip_->hide();
         if (newui::RootView* root = rootView()) {
             root->setFocusedSubView(this);
         }
@@ -386,7 +387,7 @@ namespace CodeToolsVsix
             return newui::SyncReturn::Ignored;
         }
         if (inside(addButton(), point)) {
-            rowTooltip_.hide();
+            rowTooltip_->hide();
             beginAddClass();
             return newui::SyncReturn::Handled;
         }
@@ -460,13 +461,13 @@ namespace CodeToolsVsix
             }
             if (hover && rootView() != nullptr) {
                 const newui::Point screen = localToScreen(newui::Point(point.x, point.y + kTooltipOffset));
-                rowTooltip_.show(newui::win32::toHWND(rootView()->windowHandle()), long(screen.x), long(screen.y), L"Add Class (N)");
+                rowTooltip_->show(*this, screen, "Add Class (N)");
                 return newui::SyncReturn::Handled;
             }
             showRowProblems(point);
             return newui::SyncReturn::Ignored;
         }
-        rowTooltip_.hide();
+        rowTooltip_->hide();
         if ((buttons & newui::mbmLeftButton) == 0) {
             drag_ = Drag::None;
             return newui::SyncReturn::Ignored;
@@ -515,11 +516,11 @@ namespace CodeToolsVsix
                                           ? &box->bands[hit.band].rows[hit.row].node.problems
                                           : nullptr;
         if (problems == nullptr || problems->empty() || rootView() == nullptr) {
-            rowTooltip_.hide();
+            rowTooltip_->hide();
             return;
         }
         const newui::Point screen = localToScreen(newui::Point(point.x, point.y + kTooltipOffset));
-        rowTooltip_.show(newui::win32::toHWND(rootView()->windowHandle()), long(screen.x), long(screen.y), newui::utf8ToWide(*problems));
+        rowTooltip_->show(*this, screen, *problems);
     }
 
     newui::SyncReturn ClassDiagramCanvas::handleMouseUp(newui::View&, const newui::Point& point, std::uint32_t, std::uint32_t keys)

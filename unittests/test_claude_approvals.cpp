@@ -44,13 +44,14 @@ TEST_F(ClaudeApprovals, TheRulesFollowThePlan) {
     }
     // The IDE's own bar asks about these when it must: no second question from the panel.
     for (const char* tool : {"open_folder", "close_document", "debug_attach", "debug_open_dump", "run_script", "add_target", "new_project",
-                             "terminal_run", "terminal_output", "terminal_cancel", "git_status", "git_diff", "git_log", "git_blame", "git_commit"}) {
+                             "terminal_run", "terminal_output", "terminal_cancel", "git_status", "git_diff", "git_log", "git_blame", "git_commit",
+                             "profile_list", "profile_report"}) {
         EXPECT_EQ(rule(ide(tool)), A::Rule::Allow) << tool;
     }
     for (const char* tool : {"build_select", "build_configure", "build_run"}) {
         EXPECT_EQ(A::decide(request("x", ide(tool))).group, A::kBuildGroup) << tool;
     }
-    for (const char* tool : {"debug_launch", "debug_continue", "debug_step_over", "debug_set_breakpoint"}) {
+    for (const char* tool : {"debug_launch", "debug_continue", "debug_step_over", "debug_set_breakpoint", "profile_start", "profile_stop"}) {
         const A::Decision d = A::decide(request("x", ide(tool)));
         EXPECT_EQ(d.rule, A::Rule::AskOnce) << tool;
         EXPECT_EQ(d.group, A::kDebugGroup) << tool;

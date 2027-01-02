@@ -22,7 +22,7 @@ namespace codetools
                                                      "list_problems", "cmake_target", "designer_state", "designer_classes",
                                                      "class_find", "class_info", "class_relations", "find_references", "workspace_symbols", "search_files", "script_status",
                                                      "project_templates", "terminal_output",
-                                                     "git_status", "git_diff", "git_log", "git_blame"};
+                                                     "git_status", "git_diff", "git_log", "git_blame", "profile_list", "profile_report"};
             return tools;
         }
 
@@ -34,7 +34,8 @@ namespace codetools
                                                      "cmake_add_link",   "cmake_remove_link", "designer_edit", "designer_wire",
                                                      "designer_create_controller", "class_edit", "diagram_edit", "rename_symbol",
                                                      "run_script", "script_cancel", "new_file", "add_target", "new_project",
-                                                     "terminal_run", "terminal_cancel", "git_commit"};
+                                                     "terminal_run", "terminal_cancel", "git_commit",
+                                                     "profile_start", "profile_stop"};
             return tools;
         }
 

@@ -420,6 +420,57 @@ TEST(BuildProcess, UsageCoversTheTreeWhileItRuns) {
     EXPECT_FALSE(process.usage().has_value());
 }
 
+TEST(BuildProcess, FullSpeedTurnsPowerThrottlingOff) {
+    for (const bool fullSpeed : {false, true}) {
+        Process process;
+        ProcessOptions options;
+        options.rawCommandLine = "cmd.exe /d /c \"exit 0\"";
+        options.suspended = true;   // it is there to be looked at
+        options.fullSpeed = fullSpeed;
+        std::string error;
+        ASSERT_TRUE(process.start(options, {}, {}, error)) << error;
+        const HANDLE handle = ::OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, process.pid());
+        ASSERT_NE(handle, nullptr);
+        PROCESS_POWER_THROTTLING_STATE state{PROCESS_POWER_THROTTLING_CURRENT_VERSION, 0, 0};
+        EXPECT_TRUE(::GetProcessInformation(handle, ProcessPowerThrottling, &state, sizeof(state))) << ::GetLastError();
+        ::CloseHandle(handle);
+        EXPECT_EQ((state.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED) != 0, fullSpeed);
+        EXPECT_EQ(state.StateMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0u);
+        process.kill();
+        process.wait();
+    }
+}
+
+TEST(BuildProcess, ASuspendedStartRunsWhenResumed) {
+    Process process;
+    ProcessOptions options;
+    options.rawCommandLine = "cmd.exe /d /c \"echo ran\"";
+    options.suspended = true;
+    std::atomic<bool> ran{false};
+    std::atomic<int> exitCode{-1};
+    std::string error;
+    EXPECT_FALSE(process.resume()) << "nothing to resume";
+    ASSERT_TRUE(process.start(options, [&](const std::string&) { ran = true; }, [&](int code) { exitCode = code; }, error)) << error;
+    EXPECT_NE(process.pid(), 0u);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    EXPECT_FALSE(ran);
+    EXPECT_TRUE(process.running());
+    EXPECT_TRUE(process.resume());
+    EXPECT_FALSE(process.resume()) << "only once";
+    process.wait();
+    EXPECT_TRUE(ran);
+    EXPECT_EQ(exitCode, 0);
+
+    // Ended without having run.
+    ran = false;
+    ASSERT_TRUE(process.start(options, [&](const std::string&) { ran = true; }, [&](int code) { exitCode = code; }, error)) << error;
+    process.kill();
+    EXPECT_FALSE(process.resume());
+    process.wait();
+    EXPECT_FALSE(ran);
+    EXPECT_EQ(exitCode, Process::kKilledExitCode);
+}
+
 TEST(BuildProcess, UsageIsWithinFivePercentOfAKnownLoad) {
     // usage_load holds 100 MB and keeps one core busy.
     Process process;

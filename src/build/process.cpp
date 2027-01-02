@@ -268,7 +268,13 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
         ::CloseHandle(pi.hProcess);
         return false;
     }
-    ::ResumeThread(pi.hThread);
+    if (options.fullSpeed) {
+        PROCESS_POWER_THROTTLING_STATE speed{PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0};
+        ::SetProcessInformation(pi.hProcess, ProcessPowerThrottling, &speed, sizeof(speed));   // an old Windows that can't doesn't slow it down either
+    }
+    if (!options.suspended) {
+        ::ResumeThread(pi.hThread);
+    }
     write.reset();        // the child holds the only write end now: EOF when the tree is done with it
     errorWrite.reset();
     inputRead.reset();
@@ -277,6 +283,7 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
         std::lock_guard<std::mutex> lock(mutex_);
         job_ = job.release();
         process_ = pi.hProcess;
+        thread_ = options.suspended ? thread.release() : nullptr;
         readPipe_ = read.release();
         errorPipe_ = errorRead.release();
         killed_ = false;
@@ -420,9 +427,12 @@ void Process::pump(LineHandler onLine, LineHandler onErrorLine, ExitHandler onEx
             ::CloseHandle(errorPipe_);
         }
         ::CloseHandle(process_);
+        if (thread_ != nullptr) {
+            ::CloseHandle(thread_);
+        }
         ::TerminateJobObject(job_, static_cast<UINT>(kKilledExitCode));   // whatever the build left behind goes too, also while usage() has the job open
         ::CloseHandle(job_);
-        readPipe_ = errorPipe_ = process_ = job_ = nullptr;
+        readPipe_ = errorPipe_ = process_ = thread_ = job_ = nullptr;
         running_ = false;
     }
     if (onExit) {
@@ -450,6 +460,17 @@ void Process::closeInput() {
         ::CloseHandle(inputPipe_);
         inputPipe_ = nullptr;
     }
+}
+
+bool Process::resume() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (thread_ == nullptr || killed_) {
+        return false;
+    }
+    const bool resumed = ::ResumeThread(thread_) != static_cast<DWORD>(-1);
+    ::CloseHandle(thread_);
+    thread_ = nullptr;
+    return resumed;
 }
 
 void Process::kill() {

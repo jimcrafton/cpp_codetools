@@ -423,6 +423,7 @@ add_library(lex STATIC
     src/lex/json5_language.cpp
     src/lex/cpp_lexer.cpp
     src/lex/cpp_language.cpp
+    src/lex/cpp_loops.cpp
     src/lex/bob_lexer.cpp
     src/lex/bob_language.cpp
     src/lex/bob_outline.cpp
@@ -445,6 +446,7 @@ add_library(lex STATIC
     include/lex/json5_language.h
     include/lex/cpp_lexer.h
     include/lex/cpp_language.h
+    include/lex/cpp_loops.h
     include/lex/bob_lexer.h
     include/lex/bob_language.h
     include/lex/bob_outline.h
@@ -548,8 +550,21 @@ endfunction()
 
 cppdebug_copy_dbgeng(cppdebug_mcp)
 
-# profile - what a running program costs: readings, points, history (docs/profiler-plan.md). Standard library only.
+# profile - what a running program costs: readings, points, history; and what a CPU recording says (docs/profiler-plan.md).
+# Standard library only.
 add_library(profile STATIC
+    src/profile/aggregate.cpp
+    src/profile/etlevents.cpp
+    src/profile/profile.cpp
+    src/profile/profilefile.cpp
+    src/profile/report.cpp
+    src/profile/trace.cpp
+    include/profile/aggregate.h
+    include/profile/etlevents.h
+    include/profile/profile.h
+    include/profile/report.h
+    include/profile/symbols.h
+    include/profile/trace.h
     src/profile/usagehistory.cpp
     src/profile/usagesampler.cpp
     include/profile/usage.h
@@ -558,6 +573,27 @@ add_library(profile STATIC
 target_include_directories(profile PUBLIC include)
 if(MSVC)
     target_compile_options(profile PRIVATE /utf-8)
+endif()
+
+# profile_read - reads a recording's file and PDBs. Not for the IDE's own process: DbgHelp is for one thread at a time, and its
+# debugger uses it. The IDE starts codetools_profile.
+add_library(profile_read STATIC
+    src/profile/pdbfile.cpp
+    src/profile/pdbsymbols.cpp
+    src/profile/recording.cpp
+    src/profile/unzip.cpp
+    src/profile/unzip.h
+    include/profile/pdbsymbols.h
+    include/profile/recording.h)
+target_link_libraries(profile_read PUBLIC profile PRIVATE zlib_static advapi32 dbghelp ole32)
+if(MSVC)
+    target_compile_options(profile_read PRIVATE /utf-8)
+endif()
+
+add_executable(codetools_profile src/profiletool/main.cpp)
+target_link_libraries(codetools_profile PRIVATE profile_read)
+if(MSVC)
+    target_compile_options(codetools_profile PRIVATE /utf-8)
 endif()
 
 # cppbuild - the IDE's builds: a backend per kind of project (CMake: presets, configure, the File API), the VS build
@@ -640,6 +676,7 @@ if(CPPTOOLS_SCRIPTING)
         src/scripting/scriptevents.cpp
         src/scripting/scriptide.cpp
         src/scripting/scriptmodule.cpp
+        src/scripting/scriptprofile.cpp
         src/scripting/scriptproject.cpp
         src/scripting/scriptusage.cpp
         src/scripting/scriptmoduleinternal.h
@@ -872,6 +909,7 @@ add_library(nativeeditcontrols_core OBJECT
     extension/NativeEditControls/PropertiesModel.cpp
     extension/NativeEditControls/PropertyItem.cpp
     extension/NativeEditControls/PropertiesGrid.cpp
+    extension/NativeEditControls/HoverTooltip.cpp
     extension/NativeEditControls/IssuesPopup.cpp
     extension/NativeEditControls/IncludeGraphLayout.cpp
     extension/NativeEditControls/IncludeGraphPopup.cpp
@@ -1062,6 +1100,25 @@ add_executable(codetools
     ide/remote/HostConflictController.cpp
     ide/remote/HostFolderController.cpp
     ide/remote/HostWorkController.cpp
+    ide/profile/CallBands.cpp
+    ide/profile/CodeMapCanvas.cpp
+    ide/profile/FlameCanvas.cpp
+    ide/profile/ProfileBuildDialog.cpp
+    ide/profile/ProfileCode.cpp
+    ide/profile/ProfileCodeController.cpp
+    ide/profile/ProfileController.cpp
+    ide/profile/ProfileHeat.cpp
+    ide/profile/ProfileHeatController.cpp
+    ide/profile/ProfileLayout.cpp
+    ide/profile/ProfileModel.cpp
+    ide/profile/ProfilePaint.cpp
+    ide/profile/ProfileRecorder.cpp
+    ide/profile/ProfileReport.cpp
+    ide/profile/ProfileSource.cpp
+    ide/profile/ProfileStore.cpp
+    ide/profile/ProfileTimeline.cpp
+    ide/profile/ProfileView.cpp
+    ide/profile/ProfilingBuild.cpp
     ide/remote/HostTerminalSource.cpp
     ide/remote/HostTerminalSource.h
     ide/profile/ProgramUsageController.cpp
@@ -1121,6 +1178,7 @@ add_executable(codetools
     ide/hosts/DocumentLookup.cpp
     ide/hosts/ShellHostsController.cpp
     ide/hosts/GitHostController.cpp
+    ide/hosts/ProfileHostController.cpp
     ide/hosts/SymbolHostController.cpp
     ide/hosts/TerminalHostController.cpp
     ide/hosts/TextEdits.cpp
@@ -1159,10 +1217,10 @@ add_executable(codetools
     ide/Workspace.cpp
     ide/WorkspaceController.cpp)
 target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extension/NativeEditControls")
-target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting git remote profile)
+target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting git remote profile bcrypt)
 target_compile_definitions(codetools PRIVATE CPPTOOLS_PYTHON_DEV_HOME="${CPPTOOLS_PYTHON_HOME}")
 # The bridge MCP clients start lives next to the IDE it launches.
-add_dependencies(codetools codetools_mcp codetools_askpass)
+add_dependencies(codetools codetools_mcp codetools_askpass codetools_profile)
 if(TARGET codetools_agent)
     add_dependencies(codetools codetools_agent)
     get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)

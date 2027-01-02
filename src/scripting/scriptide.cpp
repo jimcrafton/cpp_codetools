@@ -245,6 +245,7 @@ namespace scripting
             bindDesigner(module);
             bindCreate(module);
             bindDebugger(module);
+            bindProfile(module);
         }
     }
 }
