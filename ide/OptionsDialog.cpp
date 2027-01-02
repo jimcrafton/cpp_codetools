@@ -7,6 +7,7 @@
 #include <newui/utils.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace codetools
 {
@@ -18,6 +19,14 @@ namespace codetools
         std::string onOff(const std::wstring& value)
         {
             return value == L"true" ? "On" : "Off";
+        }
+
+        // As high as its text needs at the width it has.
+        float fitLabel(newui::Label& label, float width)
+        {
+            const float height = std::ceil(dynamic_cast<const newui::LabelStyle&>(label.style()).textSize(width).height);
+            label.setDesiredSize(newui::Size(0.0f, height));
+            return height;
         }
     }
 
@@ -295,8 +304,8 @@ namespace codetools
             return row;
         }
         row.option = &option;
-        row.height = kRowHeight + (heading ? kHeadingHeight : 0.0f);
-        view->setDesiredSize(newui::Size(0.0f, row.height));
+        row.heading = heading;
+        row.view = view;
         if (auto* label = view->findView<newui::Label>("optionHeading"))
         {
             label->setVisible(heading);
@@ -308,25 +317,25 @@ namespace codetools
                 label->setText(text);
             }
         }
-        if (auto* label = view->findView<newui::Label>("optionTitle"))
-        {
-            label->setText(option.title);
-        }
-        if (auto* label = view->findView<newui::Label>("optionDescription"))
-        {
-            label->setText(option.description);
-        }
+        row.texts = view->findView<newui::SubView>("optionTexts");
+        row.title = view->findView<newui::Label>("optionTitle");
+        row.description = view->findView<newui::Label>("optionDescription");
         row.toggle = view->findView<newui::Toggle>("optionToggle");
-        row.number = view->findView<newui::TextField>("optionNumber");
+        const bool text = option.kind == Kind::Text;
+        row.number = view->findView<newui::TextField>(text ? "optionText" : "optionNumber");
+        auto* control = view->findView<newui::SubView>("optionControl");
         row.choice = view->findView<newui::DropDownList>("optionChoice");
         row.valueText = view->findView<newui::Label>("optionValueText");
         row.reset = view->findView<newui::Label>("optionReset");
-        if (row.toggle == nullptr || row.number == nullptr || row.choice == nullptr || row.valueText == nullptr || row.reset == nullptr)
+        if (row.texts == nullptr || row.title == nullptr || row.description == nullptr || control == nullptr || row.toggle == nullptr || row.number == nullptr || row.choice == nullptr || row.valueText == nullptr || row.reset == nullptr)
         {
             view->destroy();
             delete view;
             return Row();
         }
+        row.title->setText(option.title);
+        row.description->setText(option.description);
+        control->setVisible(!text);
         // Unique names, for the GUI tests: "optionToggle.editor.wordWrap".
         const std::vector<std::wstring> keyPath = OptionsCatalog::keyPath(option.setting.key);
         std::string suffix;
@@ -341,11 +350,7 @@ namespace codetools
         row.valueText->setName("optionValueText" + suffix);
         row.reset->setName("optionReset" + suffix);
         row.toggle->setVisible(option.kind == Kind::Bool);
-        row.number->setVisible(option.kind == Kind::Int || option.kind == Kind::Text);
-        if (option.kind == Kind::Text)
-        {
-            row.number->setDesiredSize(newui::Size(kTextFieldWidth, row.number->desiredSize().height));
-        }
+        row.number->setVisible(option.kind == Kind::Int || text);
         row.choice->setVisible(option.kind == Kind::Choice);
         const CommandRow* command = commandRowOf(option);
         row.reset->setVisible(option.kind != Kind::Note || command != nullptr);
@@ -449,19 +454,61 @@ namespace codetools
         {
             return;
         }
-        float height = 0.0f;
-        for (const Row& row : rows_)
-        {
-            height += row.height;
-        }
+        fitSubtitle();   // may leave less room for the rows
         const newui::Rect client = scroll_->getClientBounds();
+        const auto fit = [this](float width) {
+            rowsView_->setBounds(newui::Rect(0.0f, 0.0f, width, rowsView_->bounds().height()));
+            rowsView_->updateLayout();   // gives the texts their widths
+            float height = 0.0f;
+            for (const Row& row : rows_)
+            {
+                height += fitRow(row);
+            }
+            return height;
+        };
         float width = client.width();
+        float height = fit(width);
         if (height > client.height())
         {
             width = std::max(0.0f, width - kBarWidth);
+            height = fit(width);
         }
+        scroll_->setContentSize(newui::Size(width, height));   // first: it gives the rows the visible part's size
         rowsView_->setBounds(newui::Rect(0.0f, 0.0f, width, std::max(height, client.height())));
-        scroll_->setContentSize(newui::Size(width, height));
+        rowsView_->updateLayout();
+    }
+
+    void OptionsDialog::fitSubtitle()
+    {
+        newui::View* page = subtitle_->parent();
+        const float width = subtitle_->bounds().width();
+        if (page == nullptr || width <= 0.0f)
+        {
+            return;   // not laid out yet
+        }
+        const float before = subtitle_->desiredSize().height;
+        const float height = fitLabel(*subtitle_, width) + kSubtitleGap;
+        subtitle_->setDesiredSize(newui::Size(0.0f, height));
+        if (height != before)
+        {
+            page->updateLayout();
+        }
+    }
+
+    float OptionsDialog::fitRow(const Row& row)
+    {
+        const float width = row.texts->bounds().width();
+        float texts = fitLabel(*row.title, width) + fitLabel(*row.description, width);
+        if (row.option->kind == Kind::Text)
+        {
+            row.description->setDesiredSize(newui::Size(0.0f, row.description->desiredSize().height + kFieldGap));
+            texts += kFieldGap + kFieldHeight;
+        }
+        row.texts->setDesiredSize(newui::Size(0.0f, texts));
+        const float line = std::max(kMinRowHeight, texts + 2.0f * kRowPadding + kRowGap);
+        const float height = line + (row.heading ? kHeadingHeight : 0.0f);
+        row.view->setDesiredSize(newui::Size(0.0f, height));
+        return height;
     }
 
     std::wstring OptionsDialog::savedValueOf(const OptionDef& option) const

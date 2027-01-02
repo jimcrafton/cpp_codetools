@@ -123,7 +123,8 @@ namespace codetools
         }
         if (build_->buildsThere())
         {
-            return "programs built on " + build_->hostName() + " can't be profiled: only those that run on this computer can";
+            return "programs built on " + build_->hostName() + " can't be profiled: only those that run on this computer can" +
+                   (build_->picksHost() ? ". Pick This computer in the Build Host toolbar first" : "");
         }
         if (collector_.empty())
         {

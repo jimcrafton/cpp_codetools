@@ -123,7 +123,7 @@ std::vector<char*> pointers(std::vector<std::string>& words) {
         // it runs at our priority
     }
     sigset_t none;
-    ::sigemptyset(&none);
+    sigemptyset(&none);   // a macro on a Mac: no ::
     ::sigprocmask(SIG_SETMASK, &none, nullptr);
     for (const int signal : {SIGPIPE, SIGHUP, SIGINT, SIGTERM, SIGCHLD}) {
         ::signal(signal, SIG_DFL);

@@ -543,6 +543,11 @@ TEST_F(HostsGui, AProgramOfAHostFolderIsBuiltAndDebuggedThere) {
     ASSERT_TRUE(says(app, "tiny [Here]: 0 files copied from Here, 0 sent there"));
     app.key(VK_F5, true);
     EXPECT_TRUE(waitFor(std::chrono::seconds(60), [&]() { return app.textOf("programText").find("== tiny exited with code 5") != std::string::npos; })) << app.textOf("programText") << "\n" << app.textOf("outputText");
+
+    // It can't be built here, so Debug > Profile doesn't suggest it.
+    app.key(VK_F2, false, false, true);
+    EXPECT_TRUE(says(app, "programs built on Here can't be profiled"));
+    EXPECT_EQ(app.textOf("outputText").find("Pick This computer"), std::string::npos) << app.textOf("outputText");
 }
 
 // RH-6e: "changes, commit, history and a push with a passphrase work on a host folder", with git there.
@@ -713,6 +718,34 @@ TEST_F(HostsGui, AProgramBuiltOnTheHostIsDebuggedAndRunThere) {
     app.key(VK_F5, false, true);
     EXPECT_TRUE(debugger(app, "Exited")) << app.textOf("debugStatus");
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return wslssh::outputOf("wsl.exe -e pgrep -f ^" + home_ + "/.codetools/work/").empty(); }));
+}
+
+// A Windows program can't run there, so Run on Host builds it there, without the host being picked first.
+TEST_F(HostsGui, RunOnHostBuildsACMakeProjectThere) {
+    if (!canDebugThere()) {
+        GTEST_SKIP() << "no WSL, or no cmake, g++ and gdb in it";
+    }
+    writeTiny("#include <cstdio>\nint main() {\n#ifdef __linux__\n    std::puts(\"built there\");\n#endif\n    return 5;\n}\n");
+    guitest::App app(CODETOOLS_EXE, arguments("Here = wsl", {}, false));
+    choose(app, "Connect to Host...", L"Here");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(questioned(app));
+    app.pressKey('Y');
+    ASSERT_TRUE(says(app, "Connected to Here: Linux "));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("outputText").find("builds still run on this computer; to build on Here") != std::string::npos; }))
+        << app.textOf("outputText");
+    EXPECT_EQ(app.textOf("buildHost"), "This computer");
+    app.chooseMenuItem("menuBar", "Debug", "Run on Host");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(60), [&]() {
+        const std::string output = app.textOf("programText");
+        return output.find("built there") != std::string::npos && output.find("== tiny exited with code 5") != std::string::npos;
+    })) << app.textOf("programText") << "\n" << app.textOf("outputText") << "\n" << app.textOf("buildOutput");
+    EXPECT_EQ(app.textOf("buildHost"), "Here");
+
+    // The next Debug > Profile says how to get back.
+    app.key(VK_F2, false, false, true);
+    EXPECT_TRUE(says(app, "programs built on Here can't be profiled"));
+    EXPECT_TRUE(says(app, "Pick This computer in the Build Host toolbar first"));
 }
 
 // A program that reads its input, in the Terminal panel: without the debugger, and with it.

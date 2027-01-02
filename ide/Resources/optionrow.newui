@@ -3,7 +3,7 @@
   type: "SubView",
   visible: true,
   name: "optionRow",
-  desiredSize: { type: "Size", width: 0, height: 64 },
+  desiredSize: { type: "Size", width: 0, height: 64 },   // OptionsDialog::fitRows() makes it, and the texts, as high as the texts need
   desiredSizeOverride: true,
   layout: { type: "FlexLayout", orientation: "Vertical", spacing: 0, padding: 0, crossAxisAlignment: "Stretch" },
   childViews: [
@@ -26,7 +26,7 @@
         {
           type: "SubView",
           visible: true,
-          name: "optionText",
+          name: "optionTexts",
           layoutParams: { type: "FlexLayoutParams", weight: 1 },
           desiredSize: { type: "Size", width: 0, height: 62 },
           desiredSizeOverride: true,
@@ -36,7 +36,7 @@
               type: "Label",
               name: "optionTitle",
               text: "",
-              style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WindowText", font: { type: "Font", name: "Segoe UI", size: 13, bold: true } },
+              style: { type: "LabelStyle", text: "", textAlignment: "Left", wordWrap: true, verticalTextAlignment: "Top", textRole: "WindowText", font: { type: "Font", name: "Segoe UI", size: 13, bold: true } },
               desiredSize: { type: "Size", width: 0, height: 20 },
               desiredSizeOverride: true
             },
@@ -45,7 +45,16 @@
               name: "optionDescription",
               text: "",
               style: { type: "LabelStyle", text: "", textAlignment: "Left", wordWrap: true, verticalTextAlignment: "Top", textRole: "MutedText" },
-              layoutParams: { type: "FlexLayoutParams", weight: 1 }
+              desiredSize: { type: "Size", width: 0, height: 20 },
+              desiredSizeOverride: true
+            },
+            {
+              // A text setting's value: under its description, as paths and lists need the room.
+              type: "TextField",
+              name: "optionText",
+              visible: false,
+              desiredSize: { type: "Size", width: 0, height: 26 },
+              desiredSizeOverride: true
             }
           ]
         },

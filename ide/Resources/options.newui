@@ -61,7 +61,7 @@
                 type: "Label",
                 name: "optionsSubtitle",
                 text: "",
-                style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "MutedText" },
+                style: { type: "LabelStyle", text: "", textAlignment: "Left", wordWrap: true, verticalTextAlignment: "Top", textRole: "MutedText" },
                 desiredSize: { type: "Size", width: 0, height: 22 },
                 desiredSizeOverride: true
               },
@@ -103,9 +103,9 @@
             type: "Label",
             name: "optionsStatus",
             text: "",
-            style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "MutedText" },
+            style: { type: "LabelStyle", text: "", textAlignment: "Left", wordWrap: true, textRole: "MutedText" },
             layoutParams: { type: "FlexLayoutParams", weight: 1 },
-            desiredSize: { type: "Size", width: 0, height: 22 },
+            desiredSize: { type: "Size", width: 0, height: 36 },
             desiredSizeOverride: true
           },
           {

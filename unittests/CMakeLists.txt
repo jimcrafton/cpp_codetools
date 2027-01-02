@@ -350,9 +350,12 @@ add_executable(nativeeditcontrols_tests
     test_document_outline.cpp
     test_selection_overlay.cpp
     test_layout_editing_policy.cpp
+    test_options_dialog.cpp ../ide/OptionsDialog.cpp ../ide/OptionsCatalog.cpp ../ide/StateFile.cpp ../ide/FontsColorsPage.cpp ../ide/FontsColorsModel.cpp
+    ../ide/terminal/CommandMatch.cpp
 )
+target_include_directories(nativeeditcontrols_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_SOURCE_DIR}/extension/NativeEditControls")
 
-target_link_libraries(nativeeditcontrols_tests PRIVATE nativeeditcontrols_core GTest::gtest_main Threads::Threads)
+target_link_libraries(nativeeditcontrols_tests PRIVATE nativeeditcontrols_core cppbuild GTest::gtest_main Threads::Threads)
 # The explorer tests copy the hand-written CMake File API reply.
 target_compile_definitions(nativeeditcontrols_tests PRIVATE EXPLORER_TEST_FIXTURES="${CMAKE_SOURCE_DIR}/unittests/fixtures/cmake_fileapi")
 
@@ -366,3 +369,4 @@ cppdebug_copy_dbgeng(nativeeditcontrols_tests)
 
 # The real Resources/ the tests resolve icon paths against (ToolboxRegistry/ToolboxController tests, e.g.).
 cpptools_copy_resources(nativeeditcontrols_tests editor "${CMAKE_SOURCE_DIR}/extension/NativeEditControls/Resources")
+cpptools_copy_resources(nativeeditcontrols_tests ide "${CMAKE_SOURCE_DIR}/ide/Resources")

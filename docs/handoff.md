@@ -25,7 +25,7 @@ the move is done.*
 3. Clone `bob` (tooling libraries, tests) and `winstaller` (needs a built `out/ninja/ninja-release/winstaller.exe`). Without bob, its analysis is off.
 4. If they aren't in `D:/code`, configure with `CPPCODETOOLS_LLVM_ROOT`, `CPPCODETOOLS_LLVM_ROOT_DEBUG`, `CPPCODETOOLS_BOB_ROOT` and
    `CPPCODETOOLS_WINSTALLER_ROOT`.
-5. Visual Studio 2026 with C++ and its CMake, and Python. For the remote tests: WSL with a C++ compiler and CMake, which build the agent.
+5. Visual Studio 2026 with C++ and its CMake, and Python. For the remote tests: WSL with a C++ compiler and CMake, which build the agent; for the agent for Macs, zig (`tools/zig/requirements.txt`).
 6. `build/` and `out/` are not copied: configure and build again (`CLAUDE.md`, "Build").
 
 **Not in git, so copy by hand if wanted:** Claude's notes, `%USERPROFILE%\.claude\projects\D--code-cpp-codetools\memory` (the folder name comes from

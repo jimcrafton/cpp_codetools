@@ -14,20 +14,10 @@ set(NEWUI "${ROOT}/3rdparty/newui" CACHE PATH "newui, for its json5 and googlete
 option(AGENT_TESTS "Build agent_tests" OFF)
 find_package(Threads REQUIRED)
 
-add_library(agent_core STATIC
-    ${ROOT}/src/build/process_posix.cpp
-    ${ROOT}/src/build/text.cpp
-    ${ROOT}/src/mcp/json.cpp
-    ${ROOT}/src/remote/link.cpp
-    ${ROOT}/src/remote/sha256.cpp
-    ${ROOT}/src/remote/work.cpp
-    ask.cpp
-    files.cpp
-    folder.cpp
-    gitwatch.cpp
-    push.cpp
-    jobs.cpp
-    watch.cpp)
+include(sources.cmake)
+list(TRANSFORM AGENT_SOURCES PREPEND "${ROOT}/")
+list(TRANSFORM AGENT_TEST_SOURCES PREPEND "${ROOT}/")
+add_library(agent_core STATIC ${AGENT_SOURCES})
 target_include_directories(agent_core PUBLIC ${ROOT}/include ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(agent_core SYSTEM PUBLIC ${NEWUI}/3rdparty/json5/include)
 target_compile_options(agent_core PUBLIC -Wall -Wextra -Wno-missing-field-initializers)
@@ -43,6 +33,6 @@ if(AGENT_TESTS)
     set(INSTALL_GTEST OFF)
     set(BUILD_GMOCK OFF)
     add_subdirectory(${NEWUI}/3rdparty/googletest googletest EXCLUDE_FROM_ALL)
-    add_executable(agent_tests ${ROOT}/unittests/test_agent_posix.cpp ${ROOT}/unittests/test_agent_folder.cpp ${ROOT}/unittests/test_agent_watch.cpp ${ROOT}/unittests/test_agent_git.cpp ${ROOT}/unittests/test_remote_link.cpp)
+    add_executable(agent_tests ${AGENT_TEST_SOURCES})
     target_link_libraries(agent_tests PRIVATE agent_core GTest::gtest_main)
 endif()

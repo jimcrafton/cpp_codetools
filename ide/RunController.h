@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -28,7 +29,7 @@ namespace codetools
     // F5, Ctrl+F5 and Shift+F5: builds the selected target, then debugs it or runs it with its output in the Output panel's
     // Program tab. In a folder without CMake (or after --debug-exe) the "Start Debugging..." dialog's last program instead.
     // The Products tab starts, builds and sets up one product the same way, whatever target is selected.
-    // Run on Host sends the target's program to the connected host and runs it there. A program for Linux, built here or on the host, is started there by
+    // Run on Host builds a CMake project on the connected host and runs it there; a program for Linux built here is sent instead. A program for Linux, built here or on the host, is started there by
     // F5 and Ctrl+F5 too; a script can't do that.
     // profile() is Ctrl+F5 with a program that waits before its first instruction (ProfileController); only on this computer.
     // Only these commands, the Products tab, a script's startDebugging and ProfileController start anything. MCP cannot run the commands.
@@ -100,6 +101,8 @@ namespace codetools
         void beginTarget(Mode mode, const std::string& target, std::optional<dbg::LaunchOptions> once = std::nullopt, bool byUser = true);
         // Says why nothing can be started on the host now.
         bool hostReady();
+        // Before Run on Host: a CMake project is built there, unless `built`, its program here, is one for Linux. False, and said: it can't be.
+        bool buildThere(const std::filesystem::path& built);
         // Ends what is debugged and starts it again: built first if it was then.
         void restart();
         void beginLaunchChoice(Mode mode);

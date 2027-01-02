@@ -48,7 +48,11 @@ namespace codetools
             newui::DropDownList* choice = nullptr;
             newui::Label* valueText = nullptr;
             newui::Label* reset = nullptr;
-            float height = 0.0f;
+            newui::SubView* view = nullptr;
+            newui::SubView* texts = nullptr;   // the column of title, description and a Text option's field
+            newui::Label* title = nullptr;
+            newui::Label* description = nullptr;
+            bool heading = false;
         };
 
         // An allowed command as a row: a note, whose reset link says Remove.
@@ -60,10 +64,14 @@ namespace codetools
         };
 
         static constexpr float kRemoveWidth = 64.0f;
-        static constexpr float kRowHeight = 72.0f;
+        static constexpr float kMinRowHeight = 44.0f;   // a one-line option's control
+        static constexpr float kRowPadding = 4.0f;      // optionLine's
+        static constexpr float kRowGap = 14.0f;         // below a row
+        static constexpr float kFieldHeight = 26.0f;    // optionText's
+        static constexpr float kFieldGap = 4.0f;        // above it
+        static constexpr float kSubtitleGap = 8.0f;
         static constexpr float kHeadingHeight = 26.0f;
         static constexpr float kBarWidth = 16.0f;
-        static constexpr float kTextFieldWidth = 320.0f;   // a Text option's field
 
         void fillTree();
         void showGroup(const std::string& path);
@@ -75,7 +83,10 @@ namespace codetools
         void clearRows();
         Row makeRow(const OptionDef& option, bool heading);
         void fillRow(Row& row);
+        // Every text whole: rows, and the line under the page's title, are as high as theirs need at this width.
         void fitRows();
+        float fitRow(const Row& row);   // its height
+        void fitSubtitle();
 
         // The value the row shows: an unapplied edit, else what Settings holds now.
         std::wstring valueOf(const OptionDef& option) const;

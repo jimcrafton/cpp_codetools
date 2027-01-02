@@ -82,6 +82,8 @@ namespace codetools
         bool onHost() const;
         // Its builds belong on a host, also while that isn't connected: only the user starts them.
         bool buildsThere() const;
+        // The user may pick this computer or a host; a host's folder is built there only.
+        bool picksHost() const { return livesOn_.empty(); }
         std::string hostName() const;
         // Why the open folder, a host's, can't be built now; empty: it can.
         std::string waitsForHost() const;

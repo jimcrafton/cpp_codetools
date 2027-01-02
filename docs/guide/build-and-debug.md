@@ -133,6 +133,7 @@ after you edit them; they are deleted with the profile, so rename both. The prof
 one; Visual Studio opens it.
 
 This needs Visual Studio with its C++ tools and profiling tools on this computer (tested with 2026). Programs on a host, and programs for Linux, can't be profiled.
+After Run on Host, pick **This computer** in the Build Host toolbar first.
 
 **Claude can do this too.** Ask it "why is this slow?". It builds and records a program of the open folder with the launch settings you gave it, then reads the
 hottest functions, files and loops, and the lines of a function with their source text. After a change it can record again and tell you what that brought.
@@ -172,7 +173,7 @@ List your machines in **Options > Remote Hosts**, separated by `;`: `Dev box = s
 | File > Open Folder on Host... | Opens a folder that is on the host (below) |
 | Tools > Connect to Host... | Connects this folder. The first time it asks, and puts a small helper program into `~/.codetools/agent` there |
 | Tools > Push to Host | Saves your files and sends the project |
-| Debug > Run on Host | Builds the target here, sends the program, and runs it there. It opens in the Terminal panel; Shift+F5 stops it |
+| Debug > Run on Host | Builds the program and runs it there. A CMake project is built on the host; a bob program for Linux is built here and sent. It opens in the Terminal panel; Shift+F5 stops it |
 | Build > Build, with the host picked in the **Build Host** toolbar | Sends the project and builds it there (CMake) |
 | F5, Ctrl+F5, with the host picked in the Build Host toolbar | Builds there, and debugs or runs the program there |
 | Tools > Open Terminal on Host... | A shell there |
@@ -236,6 +237,7 @@ on, the call stack, variables and threads; nothing can run. The program is found
   setting). They can be large, and stay on the host until you delete them. Under F5 the debugger stops at the crash itself.
 - A dump marked *compressed* (systemd's) must be unpacked first: choose it, and the status line has the command.
 
-**Run on Host** works for any 64-bit Linux program built here. A program for another CPU, or one that needs a newer glibc than the host has, is
+**Run on Host** works for any 64-bit Linux program built here. Otherwise a CMake project is sent and built on
+the host: codetools picks the host in the Build Host toolbar for you, and it stays picked. A program for another CPU, or one that needs a newer glibc than the host has, is
 refused before it is sent. **Launch Settings...** has the arguments and variables, and a list of files and folders of the project to send along. They
 keep their place in the project, below the folder the program starts in.

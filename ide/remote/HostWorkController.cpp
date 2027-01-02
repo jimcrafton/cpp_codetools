@@ -245,7 +245,8 @@ namespace codetools
         start([this, agent = hosts_->agent(), info = hosts_->info(), folder = workspace_->folder(), program, host, area, work, there, name, wanted]() -> std::function<void()> {
             remote::PushResult result;
             const std::optional<remote::Program> needs = remote::readProgram(program.exe);
-            result.error = needs ? remote::cannotRun(*needs, info) : "it is not a program for Linux";
+            result.error = needs ? remote::cannotRun(*needs, info)
+                                 : "it is a program for this computer. To run a CMake project there, pick " + host + " in the Build Host toolbar, and Ctrl+F5 builds and starts it there";
             remote::FileList list;
             if (result.error.empty())
             {
