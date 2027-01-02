@@ -53,10 +53,26 @@ std::string textOf(const std::string& path, const std::vector<CXUnsavedFile>& un
     return text.str();
 }
 
-} // namespace
+// What libclang's parse calls take.
+struct ParseInput {
+    const char* path;
+    const std::vector<const char*>& args;
+    std::vector<CXUnsavedFile>& unsaved;
 
-CXErrorCode parseUnit(CXIndex index, const char* call, const std::string& path, const std::vector<std::string>& args,
-                      const std::vector<CXUnsavedFile>& unsaved, unsigned options, CXTranslationUnit* unit) {
+    int argCount() const { return static_cast<int>(args.size()); }
+    CXUnsavedFile* files() const { return unsaved.empty() ? nullptr : unsaved.data(); }
+    unsigned fileCount() const { return static_cast<unsigned>(unsaved.size()); }
+};
+
+CXErrorCode parseWhole(CXIndex index, const ParseInput& input, unsigned options, CXTranslationUnit* unit) {
+    return clang_parseTranslationUnit2(index, input.path, input.args.data(), input.argCount(), input.files(), input.fileCount(),
+                                       options, unit);
+}
+
+// Makes `parse` (a CXErrorCode(const ParseInput&)) between the checks every parse needs: see parseUnit().
+template <typename Parse>
+CXErrorCode guardedParse(const char* call, const std::string& path, const std::vector<std::string>& args,
+                         const std::vector<CXUnsavedFile>& unsaved, CXTranslationUnit* unit, const Parse& parse) {
     *unit = nullptr;
     Quarantine& quarantine = Quarantine::instance();
     if (quarantine.knows(path) && quarantine.holds(path, textOf(path, unsaved), args, !unsaved.empty())) {
@@ -78,8 +94,7 @@ CXErrorCode parseUnit(CXIndex index, const char* call, const std::string& path, 
     std::vector<CXUnsavedFile> files = unsaved;
     const CXErrorCode error = quarantine.testFault(call, path, unsaved.empty() ? std::string() : textOf(path, unsaved))
         ? CXError_Crashed
-        : clang_parseTranslationUnit2(index, path.c_str(), argv.data(), static_cast<int>(argv.size()), files.empty() ? nullptr : files.data(),
-                                      static_cast<unsigned>(files.size()), options, unit);
+        : parse(ParseInput{path.c_str(), argv, files});
     if (error == CXError_Crashed) {
         quarantine.add(call, path, textOf(path, unsaved), args);
     }
@@ -87,6 +102,73 @@ CXErrorCode parseUnit(CXIndex index, const char* call, const std::string& path, 
         quarantine.parsed(path);
     }
     return error;
+}
+
+// A fatal error, after which a session reports nothing more.
+bool hasFatalError(CXTranslationUnit unit) {
+    const unsigned count = clang_getNumDiagnostics(unit);
+    for (unsigned i = 0; i < count; ++i) {
+        CXDiagnostic diagnostic = clang_getDiagnostic(unit, i);
+        const bool fatal = clang_getDiagnosticSeverity(diagnostic) == CXDiagnostic_Fatal;
+        clang_disposeDiagnostic(diagnostic);
+        if (fatal) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+CXErrorCode parseUnit(CXIndex index, const char* call, const std::string& path, const std::vector<std::string>& args,
+                      const std::vector<CXUnsavedFile>& unsaved, unsigned options, CXTranslationUnit* unit) {
+    return guardedParse(call, path, args, unsaved, unit,
+                        [&](const ParseInput& input) { return parseWhole(index, input, options, unit); });
+}
+
+IndexSession::~IndexSession() {
+    disposeAction();
+}
+
+void IndexSession::disposeAction() {
+    if (action_ != nullptr) {
+        clang_IndexAction_dispose(action_);
+        action_ = nullptr;
+    }
+}
+
+CXErrorCode IndexSession::parse(const std::string& path, const std::vector<std::string>& args,
+                                const std::vector<CXUnsavedFile>& unsaved, CXTranslationUnit* unit) {
+    return guardedParse("index", path, args, unsaved, unit, [&](const ParseInput& given) {
+        // For MSVC Clang leaves a template's body unread until something uses the template: in a header read on its own,
+        // nothing does. First, so that the file's own flags win.
+        std::vector<const char*> flags{"-fno-delayed-template-parsing"};
+        flags.insert(flags.end(), given.args.begin(), given.args.end());
+        const ParseInput input{given.path, flags, given.unsaved};
+        if (input.fileCount() != 0) {
+            // clang_indexSourceFile() frees its copy of an unsaved text before it returns the unit that reads it.
+            return parseWhole(index_.get(), input, CXTranslationUnit_KeepGoing, unit);
+        }
+        if (action_ == nullptr) {
+            action_ = clang_IndexAction_create(index_.get());
+        }
+        // Without the implicit instantiations libclang stops before the end of the file: no errors from inside templates.
+        constexpr unsigned kOptions = CXIndexOpt_SkipParsedBodiesInSession | CXIndexOpt_IndexImplicitTemplateInstantiations;
+        IndexerCallbacks none{};   // only the unit is wanted
+        const int error = clang_indexSourceFile(action_, nullptr, &none, sizeof none, kOptions, input.path, input.args.data(),
+                                                input.argCount(), input.files(), input.fileCount(), unit, CXTranslationUnit_KeepGoing);
+        if (error == 0 && *unit != nullptr && !hasFatalError(*unit)) {
+            return CXError_Success;
+        }
+        if (error != 0) {
+            disposeAction();   // it may have crashed, which this call reports as any failure; the parse below says which
+        }
+        else if (*unit != nullptr) {
+            clang_disposeTranslationUnit(*unit);
+        }
+        *unit = nullptr;
+        return parseWhole(index_.get(), input, CXTranslationUnit_KeepGoing, unit);
+    });
 }
 
 CXErrorCode reparseUnit(CXTranslationUnit unit, const char* call, const std::string& path, const std::string& content,

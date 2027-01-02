@@ -194,7 +194,7 @@ LLVM 23.1.2 from source (Release, `/MD`). cpp_codetools at `b258072` plus the be
 | **Completion**, Session options | median **461 ms**, p95 **747 ms** | ≤ 100 / 300 ms | ✗ |
 | Completion with `CacheCompletionResults` | median 47 ms, p95 252 ms; but reparse median 528 ms, p95 1,148 ms (×4.3) | | ✓ completion, ✗ reparse |
 | **Open a 4,153-line file** to idle | **1,082 ms** (20-line control: 110 ms) | ≤ 500 ms | ✗ |
-| Index, cold (832 files, 15 workers) | 645 s, 1.3 files/s, 0 failed; working set 686 MB after, 3.5 GB peak | | slow per file |
+| Index, cold (832 files, 15 workers) | 645 s, 1.3 files/s, 0 failed; working set 686 MB after, 3.5 GB peak | | slow per file (since improved: "Index without header bodies") |
 | Index cache | 110 MB; save 0.7 s, load 1.6 s; warm check 99 ms | | ✓ |
 | Index queries | find references 1 ms, symbol search 44 ms, all classes (5,486) 48 ms | | ✓ |
 | libclang memory | peak 502 MB per process (one TU at a time) | | |
@@ -220,7 +220,7 @@ LLVM 23.1.2 from source (Release, `/MD`). cpp_codetools at `b258072` plus the be
   the whole file at open. Profile opening `DesignerView.cpp` in `codetools.exe`.
 - **The index scales well across workers; each file is the cost:** about 5 s per file on one worker, twice the
   editor's first parse, because the index compiles every inline function body in every header (it parses with
-  `CXTranslationUnit_KeepGoing` only). The full run's 1.3 files/s against the sweep's 2.2 is sustained-load clock
+  `CXTranslationUnit_KeepGoing` only; changed 2027-01-02, see "Index without header bodies"). The full run's 1.3 files/s against the sweep's 2.2 is sustained-load clock
   throttling plus a heavier file mix. See feature 8 in the roadmap. Memory is about 140–220 MB per worker at peak.
 - **Completion was skipped on 3 of 20 files** with no visible function body (`a64assembler.cpp`, `virtmem.cpp`,
   `test_dialogs.cpp`); the benchmark now completes at the end of the file there (`completionPoint`).
@@ -427,6 +427,37 @@ headings (`ide/git/Declarations`) took 0.11 ms a file on average over 1,245 C++ 
 
 It was 35 s before `build::Process` got an output pipe of 1 MB: it looks at the pipe every 15 ms, and the default holds 4 KB. Everything that
 reads much from a program gained by it.
+
+## Index without header bodies (2027-01-02)
+
+Before and after the index stopped parsing function bodies in headers (feature 8, `detail::IndexSession`).
+
+**Machine:** not the baseline's laptop, so compare only within this section: desktop, AMD Ryzen 9 7900X (12 cores, 24 threads), 63 GB RAM,
+Windows 11 Pro 26100. Release, no build running, before and after run in turn.
+
+**Thread sweep** (`--phase index --index-limit 100`: the same 100 of 1,187 files, cold):
+
+| Threads | Before | After | Time saved | Files/s after | Peak before | Peak after |
+|---|---|---|---|---|---|---|
+| 4 | 30.9 s | 21.4 s | 31% | 4.67 | 789 MB | 560 MB |
+| 8 | 18.0 s | 12.0 s | 33% | 8.34 | 1,272 MB | 773 MB |
+| 12 | 14.0 s | 9.3 s | 34% | 10.75 | 1,505 MB | 1,051 MB |
+| 15 | 13.1 s | 9.3 s | 29% | 10.72 | 1,697 MB | 1,275 MB |
+| 23 (the default here) | 13.5 s | 8.6 s | 36% | 11.60 | 2,285 MB | 1,783 MB |
+
+**This repo with 3rdparty and every project header** (1,673 files, 12 workers): 141 s and 2.4 GB peak. Before: 200 s and 259 s in two runs, 3.5 GB.
+
+**What the index holds** was compared file by file (107,527 symbols, 1.41 million references). Nothing is lost. New: references and definitions
+inside templates nothing in the file uses, which Clang didn't read before (delayed template parsing), mostly in headers.
+
+**The other ways tried** (100 files with 3rdparty, 12 workers, processor time per file; 1.7 to 1.8 s before):
+
+| | Per file | Why not |
+|---|---|---|
+| Skip bodies in a preamble, as the editor does | 1.5 to 1.6 s | Building the preamble costs about 0.8 s a file, and the index parses each file once; some includes are recorded for another file or line |
+| Clang's C++ API (`shouldSkipFunctionBody`) | 1.0 s | Hardly faster than the 1.1 s of what was built, and the index's extraction would have to be rewritten on the AST |
+
+LLVM was not measured: there was no `compile_commands.json` for it on this machine.
 
 ## Smoke run (not comparable)
 

@@ -37,9 +37,8 @@ libraries directly for all language analysis.
 
 **Biggest gaps now:**
 
-1. **Project index cost** (feature 8): still about 5 s a file. `projectindex.cpp` parses with `KeepGoing` only;
-   the planned `SkipFunctionBodies | LimitSkipFunctionBodiesToPreamble` change, with project headers indexed once on their
-   own, is not made yet.
+1. **Project index cost** (feature 8): a third less since 2027-01-02, when it stopped parsing header bodies; what is left is
+   mostly reading the headers' declarations, again for every file. Next: the two-tier index, and a memory cap.
 2. **No numbers on LLVM.** `run_bench.ps1` takes an LLVM tree, but `benchmarks.md` has results for this repo only. Index
    cost and completion latency on LLVM decide whether "pro-level projects" holds.
 3. **clang-tidy and the Static Analyzer** (features 6, 7): nothing links `clangTidy` or the analyzer yet. The pieces they
@@ -854,17 +853,16 @@ captures everything already). BI-4's MSBuild binary log needs its reader (a docu
 
 ### 8. Predictable index — *Partly built*
 - Built: `projectindex` with per-root cache, unsaved buffers, members and references.
+- Built 2027-01-02: **header bodies are not parsed** (`detail::IndexSession`, `src/clangunit.h`; `clang_indexSourceFile` with
+  `SkipParsedBodiesInSession`). About a third less time and 20 to 40% less peak memory (`benchmarks.md`, "Index without header
+  bodies"); no reference is lost, and those inside unused templates are now found. Project headers are indexed on their own, with bodies.
+  STL and Windows bodies are never parsed, except those Clang needs (`constexpr`, deduced return types). Other libraries' headers
+  on a plain `-I` path (newui, LLVM) are parsed once per worker, not never. Files with a missing include or unsaved text are parsed in full.
 - To build: two-tier index (dynamic + sharded background), memory cap, visible "indexing N of M". SQLite
   persistence is parked (SE-23). Caching detail: `storage-and-caching.md` Part 1.
 - **Benchmark baseline (2026-12-21/22):** the index scales well across workers (4 → 8 threads ×1.90, 8 → 15 ×1.40 on 8
   cores; keep the default of all threads but one), but each file costs about 5 s on one worker, twice the editor's
-  first parse, because it parses with `CXTranslationUnit_KeepGoing` only and so compiles every inline function body
-  in every header. This repo's 832 files: 645 s cold, 686 MB after, 3.5 GB peak (140–220 MB per worker).
-- **Next step:** skip function bodies in included headers, with a preamble as the session does
-  (`SkipFunctionBodies | LimitSkipFunctionBodiesToPreamble`); expected to roughly halve the cost per file. Keep
-  references made inside inline functions of the project's own headers by indexing each project header once on its
-  own, with bodies (the "headers indexed once" goal above). Headers outside the roots (STL, Windows, Clang) are always
-  skipped.
+  first parse, because it compiled every inline function body in every header (no longer, see above). This repo's 832 files: 645 s cold, 686 MB after, 3.5 GB peak (140–220 MB per worker).
 
 ### 9. Call and type hierarchies — *Planned*
 - Incoming/outgoing calls (the index's call references); override chains (CL-0 has bases/derived).

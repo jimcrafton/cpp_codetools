@@ -25,6 +25,29 @@ CXUnsavedFile unsavedFileFor(const std::string& filePath, const std::string& con
 // without a call; and so that it stays on this computer (LocalFiles). `call` names it in the log. `unsaved` as clang_parseTranslationUnit2(): a file not in it is read from disk.
 CXErrorCode parseUnit(CXIndex index, const char* call, const std::string& path, const std::vector<std::string>& args,
                       const std::vector<CXUnsavedFile>& unsaved, unsigned options, CXTranslationUnit* unit);
+// Parses the project index's files, one after another, without the bodies nobody reads: a file's own bodies are always
+// parsed; a system header's (STL, Windows) never are, unless Clang needs them (constexpr, a deduced return type);
+// another header's once in the session, if it has an include guard. One per thread, each with its own CXIndex: libclang fills in a CXIndex's
+// resource path without a lock, and sharing one crashes.
+class IndexSession {
+public:
+    IndexSession() = default;
+    ~IndexSession();
+    IndexSession(const IndexSession&) = delete;
+    IndexSession& operator=(const IndexSession&) = delete;
+
+    // As parseUnit(). In full: a file with unsaved text, and, a second time, one libclang stopped reporting on at a fatal error
+    // (a missing #include), since a session can't keep going.
+    CXErrorCode parse(const std::string& path, const std::vector<std::string>& args, const std::vector<CXUnsavedFile>& unsaved,
+                      CXTranslationUnit* unit);
+
+private:
+    void disposeAction();
+
+    ClangIndex index_;
+    CXIndexAction action_ = nullptr;
+};
+
 // The same for a reparse. After anything but CXError_Success the unit can only be disposed.
 CXErrorCode reparseUnit(CXTranslationUnit unit, const char* call, const std::string& path, const std::string& content,
                         const std::vector<std::string>& args);

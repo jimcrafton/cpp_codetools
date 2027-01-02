@@ -3,6 +3,10 @@
 
 #include "cpptools/projectindex.h"
 #include "cpptools/classapi.h"
+#include "cpptools/quarantine.h"
+
+#include "clangunit.h"
+#include "clangutil.h"
 
 #include <gtest/gtest.h>
 
@@ -948,4 +952,120 @@ TEST_F(ProjectIndexReferencesTest, ReferencesAndExtentsSurviveTheCache) {
     EXPECT_EQ(after->extentEnd.offset, before->extentEnd.offset);
     EXPECT_EQ(after->extentEnd.line, before->extentEnd.line);
     EXPECT_EQ(after->extentEnd.column, before->extentEnd.column);
+}
+
+// --- what the index's parse leaves out (detail::IndexSession) ---
+
+namespace {
+
+// Whether the function `name`, written in a header, was parsed with its body. Throws when it isn't there.
+bool headerBodyParsed(CXTranslationUnit unit, const std::string& name) {
+    struct Search {
+        const std::string& name;
+        bool found = false;
+        bool body = false;
+    } search{ name };
+    clang_visitChildren(clang_getTranslationUnitCursor(unit), [](CXCursor cursor, CXCursor, CXClientData data) {
+        Search& s = *static_cast<Search*>(data);
+        const CXCursorKind kind = clang_getCursorKind(cursor);
+        if ((kind == CXCursor_CXXMethod || kind == CXCursor_FunctionDecl || kind == CXCursor_FunctionTemplate) &&
+            clang_Location_isFromMainFile(clang_getCursorLocation(cursor)) == 0 && detail::toStdString(clang_getCursorSpelling(cursor)) == s.name) {
+            s.found = true;
+            clang_visitChildren(cursor, [](CXCursor child, CXCursor, CXClientData body) {
+                if (clang_getCursorKind(child) == CXCursor_CompoundStmt) {
+                    *static_cast<bool*>(body) = true;
+                }
+                return CXChildVisit_Continue;
+            }, &s.body);
+        }
+        return CXChildVisit_Recurse;
+    }, &search);
+    if (!search.found) {
+        throw std::runtime_error("headerBodyParsed: no function " + name);
+    }
+    return search.body;
+}
+
+detail::UniqueTranslationUnit sessionUnit(detail::IndexSession& session, const std::string& path) {
+    CXTranslationUnit unit = nullptr;
+    EXPECT_EQ(session.parse(path, plainFlags(path), {}, &unit), CXError_Success);
+    return detail::UniqueTranslationUnit(unit);
+}
+
+}  // namespace
+
+TEST_F(ProjectIndexTest, AnStlHeadersBodiesAreNotParsed) {
+    write("stl.cpp", "#include <vector>\nint f() { std::vector<int> v; v.emplace_back(1); return v[0]; }\n");
+    ClangIndex index;
+    CXTranslationUnit whole = nullptr;
+    ASSERT_EQ(detail::parseUnit(index.get(), "test", path("stl.cpp"), plainFlags(""), {}, CXTranslationUnit_KeepGoing, &whole), CXError_Success);
+    const detail::UniqueTranslationUnit full(whole);
+    EXPECT_TRUE(headerBodyParsed(full.get(), "emplace_back")) << "what the test looks for is there when nothing is skipped";
+
+    detail::IndexSession session;
+    const detail::UniqueTranslationUnit unit = sessionUnit(session, path("stl.cpp"));
+    EXPECT_FALSE(headerBodyParsed(unit.get(), "emplace_back"));
+}
+
+TEST_F(ProjectIndexTest, AHeadersBodiesAreParsedOnceInASession) {
+    write("once.h", "#pragma once\ninline int thrice(int x) { return x * 3; }\n");
+    write("once1.cpp", "#include \"once.h\"\nint one() { return thrice(1); }\n");
+    write("once2.cpp", "#include \"once.h\"\nint two() { return thrice(2); }\n");
+    detail::IndexSession session;
+    EXPECT_TRUE(headerBodyParsed(sessionUnit(session, path("once1.cpp")).get(), "thrice"));
+    EXPECT_FALSE(headerBodyParsed(sessionUnit(session, path("once2.cpp")).get(), "thrice"));
+}
+
+TEST_F(ProjectIndexReferencesTest, ReferencesInsideAProjectHeadersInlineFunctionsAndTemplatesAreFound) {
+    write("calls.h",
+        "#pragma once\n"
+        "#include \"geo.h\"\n"
+        "inline int viaInline(const Shape& s) { return s.area(); }\n"
+        "template <class T> int viaTemplate(const T& t, const Shape& s) { return s.area() + t; }\n"
+        "template <class T> struct Box { int go(const Shape& s) { return s.area(); } };\n");
+    write("calls1.cpp", "#include \"calls.h\"\nint c1(Shape& s) { return viaInline(s) + viaTemplate(1, s) + Box<int>().go(s); }\n");
+    write("calls2.cpp", "#include \"calls.h\"\ntemplate <class T> int c2(T& s) { Shape& q = s; return q.area(); }\nint c3(Shape& s) { return c2(s); }\n");
+    // One worker, the header last: by then the session has parsed its bodies and skips them everywhere but in the file itself.
+    index_.indexFiles({ path("calls1.cpp"), path("calls2.cpp"), path("calls.h") }, {}, 1);
+    std::vector<std::string> found;
+    for (const std::string& s : describe(index_.referencesTo(usrOf("geo.h", "Shape::area", SymbolKind::Method)))) {
+        if (s.rfind("calls", 0) == 0) {
+            found.push_back(s);
+        }
+    }
+    const std::vector<std::string> expected = {
+        "calls.h:3:49 call area",
+        "calls.h:4:75 call area",
+        "calls.h:5:67 call area",
+        "calls2.cpp:2:58 call area",
+    };
+    EXPECT_EQ(found, expected);
+    EXPECT_EQ(describe(index_.referencesTo(usrOf("calls.h", "viaInline", SymbolKind::Function))),
+              std::vector<std::string>{ "calls1.cpp:2:27 call viaInline" });
+}
+
+TEST_F(ProjectIndexTest, AFileWithAMissingIncludeStillReportsWhatComesAfterIt) {
+    write("gone.cpp", "#include \"gone.h\"\n#include \"a.h\"\nint a() { return nothing1; }\nint b() { return nothing2; }\n"
+                      "double c(const shapes::Shape& s) { return s.area(); }\n");
+    index_.indexFiles({ path("a.h"), path("gone.cpp") }, {}, 1);
+    EXPECT_EQ(index_.problemsIn(path("gone.cpp")).errors, 2u);
+    EXPECT_EQ(index_.problemsIn(path("gone.cpp")).unresolvedIncludes, 1u);
+    EXPECT_EQ(index_.referencingFileCount(index_.findClasses("Shape")[0].usr), 2u);
+}
+
+TEST_F(ProjectIndexTest, AnErrorInsideATemplatesInstanceIsCounted) {
+    write("instance.cpp", "template <class T> int f(T t) { return t.nothing(); }\nint g() { return f(1); }\n");
+    index_.indexFiles({ path("instance.cpp") }, {}, 1);
+    EXPECT_EQ(index_.problemsIn(path("instance.cpp")).errors, 1u);
+}
+
+TEST_F(ProjectIndexTest, AFileLibclangCrashesOnLeavesTheRestOfTheSessionWorking) {
+    Quarantine::instance().setTestFault([&](const std::string& call, const std::string& file, const std::string&) {
+        return call == "index" && ProjectIndex::normalizePath(file) == ProjectIndex::normalizePath(path("c.h"));
+    });
+    const IndexProgress progress = indexAll(1);
+    Quarantine::instance().setTestFault({});
+    Quarantine::instance().release(path("c.h"));
+    EXPECT_EQ(progress.failed, 1u);
+    EXPECT_EQ(progress.parsed, 4u);
 }

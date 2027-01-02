@@ -69,8 +69,16 @@ header it uses, or its flags change. Unsaved text comes from `WorkspaceInfo::uns
 
 It serves the Symbols and Analysis views, Find References, Rename, Go to Symbol, class diagrams and the checks after a class edit.
 
-Known cost: about 5 seconds of parsing per file on a cold index, since function bodies in headers are parsed too. Improving this is the
-first item under "Biggest gaps" in the [roadmap](../feature-roadmap.md).
+Each worker parses its files through one `detail::IndexSession` (`src/clangunit.h`), which leaves out the function bodies of headers: STL
+and Windows ones always, other headers' after the first time in the session. The file being indexed always keeps its bodies, and project
+headers are indexed as files of their own, so references inside their inline functions and templates are found there.
+
+- A session belongs to one thread and has its own `CXIndex`. Sharing one between threads crashes libclang.
+- libclang only remembers headers with an include guard or `#pragma once`; others are parsed with their bodies every time.
+- A file with a fatal error (a missing `#include`) is parsed a second time in full, because a session reports nothing after one.
+- A file with unsaved text is parsed in full: libclang frees the text before the session's result can be read.
+
+Times are in [benchmarks.md](../benchmarks.md), "Index without header bodies".
 
 ## Edits and undo
 

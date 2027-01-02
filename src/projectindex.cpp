@@ -1238,7 +1238,7 @@ private:
 };
 
 // Parses one file and reads everything the index keeps from it.
-IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<std::string>& args,
+IndexedFile indexOne(detail::IndexSession& session, const std::string& path, const std::vector<std::string>& args,
                      const Roots& roots, const std::string* content) {
     IndexedFile file;
     file.path = path;
@@ -1252,7 +1252,7 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
     if (content != nullptr) {
         unsaved.push_back(detail::unsavedFileFor(path, *content));
     }
-    const CXErrorCode error = detail::parseUnit(index, "index", path, args, unsaved, CXTranslationUnit_KeepGoing, &unit);
+    const CXErrorCode error = session.parse(path, args, unsaved, &unit);
     if (error != CXError_Success || unit == nullptr) {
         file.error = error == CXError_Crashed ? "libclang crashed on this text" : "libclang could not parse the file (error " + std::to_string(static_cast<int>(error)) + ")";
         return file;
@@ -1325,7 +1325,7 @@ IndexedFile indexOne(CXIndex index, const std::string& path, const std::vector<s
 // --- persistence helpers -------------------------------------------------------------------------
 
 constexpr char kMagic[8] = { 'C', 'P', 'T', 'O', 'O', 'L', 'I', 'X' };
-constexpr std::uint32_t kFormatVersion = 16;   // 16: a function template's parameters (member templates); 15: declaration extents, and each reference's place and kind; 14: `= default` / `= delete` members are definitions; 13: folders under a root can be left out of the project (the explorer leaves out 3rdparty/, build output), so what counts as the project changed; 12: bases recorded for classes outside the project (a class's outsideBases, a member type's chain, each file's outsideClasses: the ones its code names), which can't change while the project is edited; 11: a member's type no longer copies its class's bases (they are read from the class at classify time); 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
+constexpr std::uint32_t kFormatVersion = 17;   // 17: parsed without the bodies of headers (IndexSession); 16: a function template's parameters (member templates); 15: declaration extents, and each reference's place and kind; 14: `= default` / `= delete` members are definitions; 13: folders under a root can be left out of the project (the explorer leaves out 3rdparty/, build output), so what counts as the project changed; 12: bases recorded for classes outside the project (a class's outsideBases, a member type's chain, each file's outsideClasses: the ones its code names), which can't change while the project is edited; 11: a member's type no longer copies its class's bases (they are read from the class at classify time); 10: members for the class model (types as trees, initializers, method flags, origins, base USRs, template parameters, member facts); 9: member access and function signatures; 8: an explicit instantiation is no symbol; 7: a use of a template specialization counts for the template; 6: content hash; 2: per-file error and warning counts; 3: and unresolved includes; 4: those counted through headers; 5: sample diagnostics
 
 void put(std::ostream& out, std::uint64_t value) { out.write(reinterpret_cast<const char*>(&value), sizeof value); }
 void put(std::ostream& out, const std::string& text) {
@@ -1591,7 +1591,7 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
 
     auto worker = [&]() {
         BelowNormalPriority yieldToTheUi;
-        ClangIndex index;
+        detail::IndexSession session;
         for (;;) {
             const std::size_t at = next.fetch_add(1);
             if (at >= paths.size() || stop.load()) return;
@@ -1638,7 +1638,7 @@ IndexProgress ProjectIndex::indexFiles(const std::vector<std::string>& requested
                     dropped = impl_->files.count(keyOf(path)) != 0;
                     impl_->drop(keyOf(path));
                 } else if (!fresh) {
-                    IndexedFile result = indexOne(index.get(), path, args, roots, nullptr);
+                    IndexedFile result = indexOne(session, path, args, roots, nullptr);
                     outcome = result.parsed ? Outcome::Parsed : Outcome::Failed;
                     std::lock_guard<std::mutex> lock(impl_->mutex);
                     impl_->put(keyOf(path), std::move(result));
@@ -1691,8 +1691,8 @@ bool ProjectIndex::updateFile(const std::string& rawPath, const std::string* con
     std::vector<std::string> args;
     try { args = flags(path); } catch (...) { args = defaultCompileArgs(); }
 
-    ClangIndex index;
-    IndexedFile result = indexOne(index.get(), path, args, roots, content);
+    detail::IndexSession session;
+    IndexedFile result = indexOne(session, path, args, roots, content);
     if (content != nullptr) {
         result.modified = 0;   // not what is on disk: the next indexFiles() parses it again
         result.size = 0;

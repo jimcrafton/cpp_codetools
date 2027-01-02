@@ -27,6 +27,9 @@ add_executable(cpptools_tests
 
 target_compile_definitions(cpptools_tests PRIVATE CPPTOOLS_TEST_REPO_ROOT="${CMAKE_SOURCE_DIR}")
 
+# clangunit.h (IndexSession) is internal to cpptools.
+target_include_directories(cpptools_tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
+
 target_link_libraries(cpptools_tests PRIVATE cpptools GTest::gtest_main Threads::Threads)
 
 cpptools_copy_libclang_dll(cpptools_tests)
