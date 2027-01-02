@@ -37,6 +37,12 @@ const char* const kPresets = R"({"version": 3, "configurePresets": [
   {"name": "other", "generator": "Ninja", "binaryDir": "$env{SOMEWHERE}/b"}
 ]})";
 
+// kPresets, with "linux" for the host the tests run on.
+std::string hostPresets() {
+    std::string text = kPresets;
+    return onMac() ? text.replace(text.rfind("\"Linux\""), 7, "\"Darwin\"") : text;
+}
+
 std::string outputOf(const build::BuildSession& session) {
     std::size_t next = 0;
     std::string all;
@@ -102,12 +108,14 @@ class RemoteBuild : public testing::Test {
 protected:
     void SetUp() override {
         NEEDS_AGENT();
-        if (wsl("command -v cmake") == "" || wsl("command -v g++") == "" || wsl("command -v ninja") == "") {
+        if (!onMac() && (wsl("command -v cmake") == "" || wsl("command -v g++") == "" || wsl("command -v ninja") == "")) {
             GTEST_SKIP() << "no cmake, ninja or g++ in WSL";
         }
-        host_ = std::make_unique<Connected>(wslHost(), home_.folder());
+        // The user's own ~/.zprofile, which may have Homebrew, isn't in this home folder.
+        host_ = std::make_unique<Connected>(wslHost(), home_.folder(), AGENT_PROGRAMS, true,
+                                            onMac() ? std::vector<std::string>{"/opt/homebrew/bin", "/usr/local/bin"} : std::vector<std::string>());
         ASSERT_TRUE(host_->started()) << host_->problem;
-        project_.write("CMakePresets.json", kPresets);
+        project_.write("CMakePresets.json", hostPresets());
         project_.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny CXX)\nadd_library(helper STATIC lib/helper.cpp)\nadd_executable(tiny main.cpp)\n"
                                          "target_link_libraries(tiny PRIVATE helper)\n");
         project_.write("lib/helper.cpp", "int helper() { return 7; }\n");
@@ -118,8 +126,8 @@ protected:
         RemoteCMakeBackend::Options options;
         options.folder = project_.path();
         options.host = "Here";
-        options.info.system = "Linux";
-        options.info.machine = "x86_64";
+        options.info.system = hostSystem();
+        options.info.machine = hostMachine();
         options.info.home = home_.folder();
         options.agent = std::shared_ptr<Agent>(std::shared_ptr<Agent>(), &host_->agent);
         options.work = "proj";
@@ -143,7 +151,7 @@ protected:
 
 // "A compile error on Linux is a squiggle on Windows": the problem has this computer's file, line and column.
 TEST_F(RemoteBuild, AnErrorThereIsAProblemInTheFileHere) {
-    project_.write("lib/helper.cpp", "#include <vector>\n#ifdef __linux__\nint helper() { return missing; }\n#endif\n");
+    project_.write("lib/helper.cpp", "#include <vector>\n#ifndef _WIN32\nint helper() { return missing; }\n#endif\n");
     project_.write("out/win/CMakeCache.txt", "this computer's");
     build::Status status = run(build::Action::Build);
     EXPECT_FALSE(status.succeeded);
@@ -192,6 +200,7 @@ TEST_F(RemoteBuild, AnErrorThereIsAProblemInTheFileHere) {
 
 // RH-5: "No false errors in a POSIX source file", with the host's headers, what its build generates, and the flags only gcc knows.
 TEST_F(RemoteBuild, TheEditorsReadLinuxCodeAsTheHostDoes) {
+    NOT_ON_A_MAC("its headers don't reach the editors yet");
     project_.write("CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(tiny C CXX)\nconfigure_file(version.h.in made/version.h)\n"
                                      "add_executable(tiny main.cpp plain.c)\ntarget_include_directories(tiny PRIVATE ${CMAKE_BINARY_DIR}/made include)\n"
                                      "target_compile_definitions(tiny PRIVATE \"NAME=\\\"a b\\\"\")\n"
@@ -266,6 +275,7 @@ TEST_F(RemoteBuild, TheEditorsReadLinuxCodeAsTheHostDoes) {
 
 // A cloned repository may bring a .codetools of its own, with a link in it.
 TEST_F(RemoteBuild, NothingIsWrittenThroughALinkInTheCache) {
+    NOT_ON_A_MAC("its headers don't reach the editors yet");
     const TempFolder elsewhere("elsewhere");
     const fs::path here = project_.path() / ".codetools" / "remote" / "Here";
     fs::create_directories(here);
@@ -284,7 +294,8 @@ TEST_F(RemoteBuild, NothingIsWrittenThroughALinkInTheCache) {
 TEST_F(RemoteBuild, AProblemInAHeaderOfTheHostOpensACopyOfIt) {
     project_.write("lib/helper.cpp", "#include <memory>\nstruct A { A(int); };\nstd::unique_ptr<A> a = std::make_unique<A>(\"x\", 2);\nint helper() { return 7; }\n");
     EXPECT_FALSE(run(build::Action::Build).succeeded);
-    const fs::path files = project_.path() / ".codetools" / "remote" / "Here" / "files" / "usr" / "include";
+    const fs::path copies = project_.path() / ".codetools" / "remote" / "Here" / "files";
+    const fs::path files = onMac() ? copies : copies / "usr" / "include";
     bool found = false;
     for (const build::Diagnostic& d : session_.diagnostics()) {
         if (d.file.u8string().rfind(files.u8string(), 0) == 0) {
@@ -302,7 +313,7 @@ TEST_F(RemoteBuild, CancelLeavesNothingRunningThere) {
     project_.write("slow.sh", "sleep 7654 &\nsleep 7654\n");
     std::string error;
     ASSERT_TRUE(session_.start(build::Action::Build, "all", error)) << error;
-    const auto sleeps = []() { return wsl("pgrep -fx 'sleep 7654' | wc -l"); };
+    const auto sleeps = []() { return wsl("pgrep -fx 'sleep 7654' | wc -l | tr -d ' '"); };
     for (int i = 0; i < 100 && sleeps() != "2"; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
@@ -311,7 +322,7 @@ TEST_F(RemoteBuild, CancelLeavesNothingRunningThere) {
     ASSERT_TRUE(session_.waitIdle(std::chrono::seconds(20)));
     EXPECT_TRUE(session_.status().cancelled);
     EXPECT_EQ(sleeps(), "0");
-    EXPECT_EQ(wsl("pgrep -f " + home_.folder() + "/.codetools/work | wc -l"), "1") << "pgrep's own shell";
+    EXPECT_EQ(wsl("pgrep -f " + home_.folder() + "/.codetools/[w]ork | wc -l | tr -d ' '"), "0");
 
     // The connection goes while it builds: the build ends and says so, and nothing is left either.
     ASSERT_TRUE(session_.start(build::Action::Build, "all", error)) << error;
@@ -360,6 +371,7 @@ protected:
         if (IsSkipped() || HasFatalFailure()) {
             return;
         }
+        NOT_ON_A_MAC("RH-6 wasn't tried there");
         // What the copy here has, there.
         there("mkdir -p lib && cp $(wslpath -u '" + project_.path().generic_u8string() + "')/CMake* .");
         there("printf 'int helper() { return missing; }\\n' > lib/helper.cpp && printf 'int helper();\\nint main() { return helper(); }\\n' > main.cpp");
@@ -367,8 +379,8 @@ protected:
         RemoteCMakeBackend::Options options;
         options.folder = project_.path();
         options.host = "Here";
-        options.info.system = "Linux";
-        options.info.machine = "x86_64";
+        options.info.system = hostSystem();
+        options.info.machine = hostMachine();
         options.info.home = home_.folder();
         options.agent = std::shared_ptr<Agent>(std::shared_ptr<Agent>(), &host_->agent);
         options.work = "proj";
@@ -475,6 +487,9 @@ TEST_F(RemoteBuild, WhatWasBuiltThereIsDebuggedFromHere) {
         wanted.push_back(home_.folder() + "/lldb-dap");
         wsl("printf '%s\\n' '#!/bin/sh' 'export LD_LIBRARY_PATH=" + libraries + " PYTHONPATH=" + python + "' 'exec " + lldb + "/llvm-20/bin/lldb-dap' > " + wanted.back() + " && chmod +x " + wanted.back());
     }
+    if (onMac()) {
+        wanted = {""};   // Xcode's, which the agent finds
+    }
     if (wanted.empty()) {
         GTEST_SKIP() << "no gdb or lldb in WSL";
     }
@@ -500,6 +515,26 @@ TEST_F(RemoteBuild, WhatWasBuiltThereIsDebuggedFromHere) {
         EXPECT_EQ(s.exitCode.value_or(0), 3u);
         EXPECT_NE(session->console().find(source + "/lib|a 'b' \\ $HOME|hi = there|7|" + home_.folder()), std::string::npos) << session->console();
     }
+}
+
+TEST_F(RemoteBuild, WithoutCMakeItSaysWhereItLookedAndWhatToDo) {
+    wsl("cd " + home_.folder() + " && mkdir bin && ln -s /bin/sh bin/sh && echo 'PATH=" + home_.folder() + "/bin' > .profile && cp .profile .zprofile");
+    host_ = std::make_unique<Connected>(wslHost(), home_.folder());
+    ASSERT_TRUE(host_->started()) << host_->problem;
+    use();
+    EXPECT_FALSE(run(build::Action::Build).succeeded);
+    EXPECT_NE(outputOf(session_).find("Tool folders on hosts, then connect again. Looked in " + home_.folder() + "/bin"), std::string::npos) << outputOf(session_);
+}
+
+TEST(HostDebuggers, ToolFoldersAreFullPathsOfThatHost) {
+    std::vector<std::string> problems;
+    const std::string setting = "Mac = /opt/homebrew/bin: /usr/local/bin ; dev box=/opt/my tools/bin:~/bin:bin:";
+    EXPECT_EQ(toolFolders(setting, "mac", problems), (std::vector<std::string>{"/opt/homebrew/bin", "/usr/local/bin"}));
+    EXPECT_TRUE(problems.empty());
+    EXPECT_EQ(toolFolders(setting, "Dev box", problems), (std::vector<std::string>{"/opt/my tools/bin"}));
+    EXPECT_EQ(problems.size(), 2u);
+    EXPECT_TRUE(toolFolders(setting, "other", problems).empty());
+    EXPECT_TRUE(toolFolders("", "Mac", problems).empty());
 }
 
 TEST(HostDebuggers, TheBestOneOrTheUsersOwn) {

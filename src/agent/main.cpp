@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <poll.h>
 #include <unistd.h>
@@ -30,6 +31,7 @@ namespace {
 
 constexpr int kPollMs = 200;          // how long an ended job may keep its memory, and what it left its place in the process table
 constexpr std::size_t kMaxJobs = 64;
+constexpr std::size_t kMaxFolders = 100;
 
 volatile std::sig_atomic_t gStop = 0;
 
@@ -75,12 +77,22 @@ int main(int argc, char** argv) {
     }
 
     std::optional<build::Environment> env;   // read once, for the first job: a slow profile doesn't hold up the start
+    std::vector<std::string> toolFolders;
     std::map<std::uint32_t, std::unique_ptr<agent::Job>> jobs;
     std::unique_ptr<remote::Link> link;
     link = std::make_unique<remote::Link>(writeAll, [&](remote::Message& message) {
         if (message.channel == 0) {
             if (message.type == "ping") {
                 link->send(0, "pong");
+            } else if (message.type == "path") {
+                const json5::value folders = message.field("folders");
+                if (folders.is_array()) {
+                    for (const auto& folder : json5::array_view(folders)) {
+                        if (folder.is_string() && toolFolders.size() < kMaxFolders) {
+                            toolFolders.emplace_back(folder.get_c_str(""));
+                        }
+                    }
+                }
             }
             return true;
         }
@@ -122,6 +134,7 @@ int main(int argc, char** argv) {
         }
         if (!env) {
             env = agent::loginEnvironment();
+            agent::putFirst(*env, toolFolders);
         }
         if (folder) {
             jobs[message.channel] = std::make_unique<agent::FolderJob>(*link, message, *env);

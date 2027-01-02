@@ -128,5 +128,7 @@ bool runFor(const build::ProcessOptions& options, int seconds, std::vector<std::
 
 // Our environment with the PATH of the user's login shell: ssh's own lacks what their profile adds.
 build::Environment loginEnvironment();
+// "path" {folders:[...]}, before the first job: the user's own folders, which go before that PATH. Only full paths.
+void putFirst(build::Environment& env, const std::vector<std::string>& folders);
 
 } // namespace agent

@@ -120,6 +120,7 @@ Only what you changed needs to be there:
 | `remote.copies` | Empty | Where copies of folders on hosts go. Empty: `%LOCALAPPDATA%\codetools\hosts` |
 | `remote.coreDumps` | `false` | A program run on a host without the debugger may leave a core dump when it crashes |
 | `remote.programsInTerminal` | `true` | A program on a host runs in the Terminal panel, where you can type to it. `false`: its output goes to Output or the Debug console |
+| `remote.toolFolders` | Empty | Where a host has its tools, such as `Mac = /opt/homebrew/bin:/usr/local/bin; Dev box = /opt/cmake-4/bin`. Looked in before the PATH of your login shell there. From the next connection |
 | `terminal.profiles` | The three shells | `Name = command line`, separated by `;` |
 | `mcp.policy` | `"standard"` | Or `"read-only"`, `"full"` |
 | `claude.maxTurns` | `40` | Steps Claude may take for one prompt |

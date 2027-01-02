@@ -6,6 +6,7 @@
 #include "../WorkspaceController.h"
 #include "../terminal/TerminalController.h"
 
+#include <remote/debuggers.h>
 #include <remote/shell.h>
 
 #include <Settings.h>
@@ -214,6 +215,12 @@ namespace codetools
         const std::string home = places_.hostHome.empty() ? std::string() : "export HOME=" + remote::shellQuote(places_.hostHome) + "; ";
         options.args = connection->run(home + remote::Agent::script(), !hooks.env.empty());
         options.programs = std::filesystem::u8path(newui::Bundle::instance().executableDir()) / kProgramsFolder;
+        std::vector<std::string> problems;
+        options.toolFolders = remote::toolFolders(newui::wideToUtf8(CodeToolsVsix::Settings::instance().getString(CodeToolsVsix::Settings::kRemoteToolFolders)), host.name, problems);
+        for (const std::string& problem : problems)
+        {
+            OutputController::append("Options > Remote Hosts > Tool folders on hosts: " + problem);
+        }
         ++run_;
         remote::Agent::Events events;
         events.probed = [this, post = poster()](const remote::HostInfo& info, bool missing) {

@@ -34,6 +34,9 @@ struct HostDebugger {
 };
 // The setting CodeTools.remote.debuggers: "Dev box = gdb; Ubuntu = /opt/llvm/bin/lldb-dap". What it has for that host; empty: nothing.
 std::string debuggerSetting(const std::string& setting, const std::string& host);
+// The setting CodeTools.remote.toolFolders: "Mac = /opt/homebrew/bin:/usr/local/bin; Dev box = /opt/cmake-4/bin". The folders for that host, in order.
+// problems: what is no full path, which is left out.
+std::vector<std::string> toolFolders(const std::string& setting, const std::string& host, std::vector<std::string>& problems);
 // wanted: debuggerSetting(), taken whatever its version is. Else lldb-dap, the newest that will do, else gdb. nullopt: none, and what to install.
 std::optional<HostDebugger> chooseDebugger(const std::vector<HostTool>& tools, const std::string& wanted, std::string& error);
 

@@ -54,7 +54,7 @@ TEST_F(RemoteTerminal, AProgramIsTypedToAndToldTheSize) {
 
 TEST_F(RemoteTerminal, ALongPasteArrivesWhole) {
     Screen screen(host_->agent);
-    ASSERT_TRUE(screen.terminal->start(shell("stty raw -echo; echo ready; head -c 60000 | sha256sum"), error_)) << error_;
+    ASSERT_TRUE(screen.terminal->start(shell("stty raw -echo; echo ready; head -c 60000 | { sha256sum 2>/dev/null || shasum -a 256; }"), error_)) << error_;
     ASSERT_TRUE(screen.has("ready"));
     std::string text;
     while (text.size() < 60000) {

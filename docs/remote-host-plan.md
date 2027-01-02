@@ -126,7 +126,9 @@ ssh's questions go through `ide/Askpass`, which git uses too.
   by a variable that all of them carry, so one that left the group ends as well. The agent also adopts orphans, collects the ended ones, and ends
   the rest when it goes. A Mac has only the group: something that leaves it there would stay.
 - The agent ends when its input does, on a signal, or after 5 minutes without a word (codetools says one every 30 seconds).
-- Tools are looked for with the PATH of the user's login shell, which plain ssh doesn't give.
+- Tools are looked for with the PATH of the user's login shell, which plain ssh doesn't give. The folders of `remote.toolFolders` (2027-01-02, by
+  host, only in the user's settings) go before it, for everything the agent finds and runs: `remote::toolFolders`, the agent's "path" message.
+- The program is read with `dd`, never more than what is left: macOS's `head -c` also takes what comes behind it (measured 2027-01-02, macOS 26.7).
 - **Building it:** `cmake/agent.cmake` builds it with the C++ compiler and CMake in WSL, static, into `<build folder>/agents`, and the installer ships
   that folder. Only Linux x86_64 so far. The static program uses the distribution's glibc, not musl. For arm64 or a Mac: run `src/agent/build.sh`
   there and put the result in the same folder. Without WSL the IDE builds, and says it has no helper program when a host needs one.

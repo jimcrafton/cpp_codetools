@@ -24,6 +24,7 @@ namespace fs = std::filesystem;
 
 constexpr std::size_t kMaxErrorText = 4096;
 constexpr std::size_t kMaxSmall = 64u * 1024u;
+constexpr std::size_t kMaxShownPath = 600;
 constexpr std::size_t kMaxCores = 256;
 constexpr int kPollMs = 100;
 
@@ -307,14 +308,18 @@ bool RemoteCMakeBackend::prepare(const std::string& choice, build::Environment&,
     } else if (!push(say, error)) {
         return false;
     }
-    const HostOutput has = runOnHost(options_.agent, {"sh", "-c", "command -v cmake >/dev/null && echo cmake; command -v ninja >/dev/null && echo ninja; getconf _NPROCESSORS_ONLN"},
+    const HostOutput has = runOnHost(options_.agent, {"sh", "-c", "command -v cmake >/dev/null && echo cmake; command -v ninja >/dev/null && echo ninja; getconf _NPROCESSORS_ONLN; printf 'PATH=%s\\n' \"$PATH\""},
                                      options_.info.home, cancel_, kMaxSmall);
     if (!has.problem.empty()) {
         error = options_.host + ": " + has.problem;
         return false;
     }
     if (has.out.find("cmake\n") == std::string::npos) {
-        error = "cmake was not found on " + options_.host + " (looked in the PATH of your login shell there)";
+        const std::size_t at = has.out.find("PATH=");
+        std::string path = at == std::string::npos ? std::string() : has.out.substr(at + 5, has.out.find('\n', at) - at - 5);
+        path.erase(std::remove_if(path.begin(), path.end(), [](unsigned char c) { return c < ' ' || c == 0x7f; }), path.end());
+        error = "cmake was not found on " + options_.host + ". If it is there, name its folder in Options > Remote Hosts > Tool folders on hosts, then connect again. "
+                "Looked in " + (path.size() > kMaxShownPath ? path.substr(0, kMaxShownPath) + "..." : path);
         return false;
     }
     std::istringstream lines(has.out);

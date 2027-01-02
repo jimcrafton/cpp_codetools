@@ -129,6 +129,19 @@ build::Environment loginEnvironment() {
     return env;
 }
 
+void putFirst(build::Environment& env, const std::vector<std::string>& folders) {
+    std::string path;
+    for (const std::string& folder : folders) {
+        if (!folder.empty() && folder[0] == '/' && folder.find(':') == std::string::npos) {
+            path += (path.empty() ? "" : ":") + folder;
+        }
+    }
+    if (!path.empty()) {
+        const std::string old = env["PATH"];
+        env["PATH"] = old.empty() ? path : path + ":" + old;
+    }
+}
+
 ProcessJob::ProcessJob(remote::Link& link, const remote::Message& request, const build::Environment& env, const std::string& program) : Job(link, request.channel) {
     options_.env = env;
     options_.input = true;
