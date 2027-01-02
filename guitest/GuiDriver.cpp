@@ -1,5 +1,6 @@
 #include "GuiDriver.h"
 
+#include <dwmapi.h>
 #include <psapi.h>
 
 #include <algorithm>
@@ -337,6 +338,12 @@ App::ProcessUse App::processUse() const {
 
 bool App::running() const {
     return process_ != nullptr && ::WaitForSingleObject(process_, 0) == WAIT_TIMEOUT;
+}
+
+unsigned long App::exitCode() const {
+    DWORD code = 0;
+    ::GetExitCodeProcess(process_, &code);
+    return code;
 }
 
 Reply App::ask(const std::string& requestJson) {
@@ -1435,7 +1442,16 @@ void App::dragAndDrop(POINT from, POINT to, bool shift) {
 void App::dragWindowBy(int dx, int dy) {
     RECT rect = windowRect();
     UINT dpi = windowDpi();
-    POINT from = { (rect.left + rect.right) / 2, rect.top + static_cast<LONG>(12 * dpi / 96) };   // inside the title bar
+    dragFrame({ (rect.left + rect.right) / 2, rect.top + static_cast<LONG>(12 * dpi / 96) }, dx, dy);   // inside the title bar
+}
+
+void App::dragCornerBy(int dx, int dy) {
+    RECT rect = {};   // without the invisible border
+    ::DwmGetWindowAttribute(mainWindow(), DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect));
+    dragFrame({ rect.right - 2, rect.bottom - 2 }, dx, dy);
+}
+
+void App::dragFrame(POINT from, int dx, int dy) {
     bringToFront();
     requireVisibleAt(from);
     moveTo(from);
@@ -1443,7 +1459,7 @@ void App::dragWindowBy(int dx, int dy) {
     down.type = INPUT_MOUSE;
     down.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
     send(&down, 1);
-    // The title bar runs the OS's modal move loop, which `idle` can't answer in: pace with sleeps instead.
+    // This runs the OS's modal move or size loop, which `idle` can't answer in: pace with sleeps instead.
     const int steps = 20;
     try {
         for (int i = 1; i <= steps; ++i) {

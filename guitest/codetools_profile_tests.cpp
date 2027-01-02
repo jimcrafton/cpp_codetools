@@ -813,6 +813,57 @@ TEST(CodetoolsProfileTabGui, TemplatesLoopsAndTheHover) {
 }
 
 // Without mouse or keyboard: the tab opens and says what is in the file.
+// Claude has just opened the hot loop's source and is still answering, and the user resizes the window.
+TEST(CodetoolsProfileTabGui, TheWindowIsResizedWhileClaudeAnswers) {
+    ProfileProject project;
+    std::string source = "int all = 0;\nvoid loops() {\n    for (int i = 0; i < 10; ++i) {\n        // hot\n        all += i;\n    }\n    all = 0;\n}\n";
+    for (int i = 0; i < 700; ++i) {
+        source += "int other" + std::to_string(i) + "(int n) {\n    return n + " + std::to_string(i) + ";\n}\n\n";
+    }
+    project.write("loops.cpp", source);
+    storeLoops(project);
+    project.write("../account_reply.json", R"({"limits": []})");   // not the real account's
+    std::vector<std::string> arguments = project.arguments();
+    const std::string pipe = "\\\\.\\pipe\\codetools-guitest-resize-" + std::to_string(::GetCurrentProcessId());
+    arguments.back() = pipe;
+    const fs::path state = project.project().parent_path();
+    arguments.insert(arguments.end(), { "--claude-sidecar", FAKE_SIDECAR_EXE, "--claude-scenario", "streams", "--claude-account-reply", (state / "account_reply.json").string(),
+                                        "--claude-tool-log", (state / "toollog").string() });
+    guitest::App app(CODETOOLS_EXE, arguments);
+    guitest::McpClient client(pipe);
+    const auto open = [&](const char* name) { client.call("open_document", "{\"path\":\"" + (project.project() / name).generic_string() + "\"}"); };
+    app.resizeWindow(1500, 950);
+    open("loops.ctprofile");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return selectedTab(app) == "loops.ctprofile"; }));
+    app.chooseMenuItem("menuBar", "Claude", "Open Panel");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.find("claudeInput").visible; }));
+    app.click("claudeInput");
+    app.type(L"why is this slow?");
+    app.key(VK_RETURN);
+    const auto said = [&]() { return app.textOf("claudeConversation"); };
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return said().find("The hot loop") != std::string::npos; })) << said() << texts(app);
+    EXPECT_EQ(selectedTab(app), "loops.cpp");
+
+    const std::size_t before = said().size();
+    bool inTheMiddle = true;
+    for (const POINT by : { POINT{ -500, -300 }, POINT{ 450, 250 }, POINT{ -800, -500 }, POINT{ 800, 500 } }) {
+        app.dragCornerBy(by.x, by.y);
+        ASSERT_TRUE(app.running()) << "it ended with " << std::hex << app.exitCode();
+        inTheMiddle = inTheMiddle && said().find("Stream over.") == std::string::npos;
+        open(by.x < 0 ? "loops.ctprofile" : "loops.cpp");
+        ASSERT_TRUE(app.running()) << "it ended with " << std::hex << app.exitCode();
+    }
+    EXPECT_TRUE(inTheMiddle) << "the answer was over before the last drag";
+    EXPECT_GT(said().size(), before);
+    EXPECT_TRUE(waitFor(std::chrono::seconds(40), [&]() { return said().find("Stream over.") != std::string::npos; })) << said();
+    const RECT last = app.windowRect();
+    EXPECT_GT(last.right - last.left, 1000) << "the corner was dragged back";
+
+    ASSERT_TRUE(app.closeWindow());
+    EXPECT_EQ(app.exitCode(), 0u);
+    EXPECT_FALSE(project.kept(".json5").empty()) << "the folder's state is saved";
+}
+
 TEST(CodetoolsProfileMcp, TemplatesAreOneRowAndLoopsAreListed) {
     ProfileProject project;
     storeTemplates(project);

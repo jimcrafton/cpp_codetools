@@ -19,6 +19,8 @@
 //                   as the engine's codetools_mcp bridge would: a client inside the sidecar's job
 //   markdown        prompt -> a markdown reply (bold, a cpp code block), a read_document of <cwd>\inside.cpp line 2
 //                   and its result, more text, then the end of the turn
+//   streams         prompt -> open_document over the IDE's pipe of <cwd>\loops.cpp line 2, then 15 s of markdown in small pieces
+//                   (headings, lists, code, tool rows), "Stream over." and the end of the turn
 //   combines        prompt -> one line in a code fence, for a merge conflict whose two sides are in the prompt; words otherwise
 //   approvals       prompt -> approve, one at a time: build_run, build_configure, edit_document, Bash, run_command of
 //                   an unknown command. Each answer is echoed as a delta "t<turn>r<n>=<decision>(<policy>) ", then the
@@ -384,6 +386,21 @@ int main(int argc, char** argv) {
                 send(R"({"type":"tool","conversationId":"c1","toolUseId":"t1","result":"line one\nline two","isError":false})");
                 send(R"({"type":"delta","conversationId":"c1","text":"All done."})");
                 send(R"({"type":"message","conversationId":"c1","content":[{"type":"text","text":"All done."}]})");
+                turnEnd("completed");
+            } else if (scenario == "streams") {
+                toolWithEvents(pipe, "t0", "open_document", R"({"path":")" + cwd + R"(\\loops.cpp","line":2})");
+                const std::vector<std::string> pieces = {"## The hot ", "loop\n\nIt is in **", "loops**, and takes `90%` of ", "the time:\n\n```cpp\nfor (int i = 0;",
+                                                         " i < 10; ++i) {\n    all += i;\n", "}\n```\n\n- the first ", "reason is a long line that has to be wrapped again at every width of the panel\n",
+                                                         "- the second\n\n| Function | Share |\n|---|---|\n", "| loops | 90% |\n\n"};
+                for (std::size_t i = 0; i < 600; ++i) {
+                    send(R"({"type":"delta","conversationId":"c1","text":)" + jsonString(pieces[i % pieces.size()]) + "}");
+                    if (i % 90 == 89) {
+                        toolWithEvents(pipe, "t" + std::to_string(i), "profile_list", "{}");
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                }
+                send(R"({"type":"delta","conversationId":"c1","text":"Stream over."})");
+                send(R"({"type":"message","conversationId":"c1","content":[{"type":"text","text":"Stream over."}]})");
                 turnEnd("completed");
             } else if (scenario == "combines") {
                 const bool both = line.find("## Merge conflict in ") != std::string::npos && line.find("Mine:") != std::string::npos && line.find("Theirs:") != std::string::npos;
