@@ -92,7 +92,7 @@ Its keys are what bobc's command line takes; nothing in it is IDE-only except wh
 - **Kinds** are bobc's: a `program` unit is `exe`, `windows`, `uefi` or `freestanding` (with `entry`); a `module` /
   `lib` unit is `lib`, `dll` or `bobdll`. The main file's unit kind must match.
 - **`system: "linux"`** (2026-12-30; `exe` and `lib` only): bobc makes it for Linux x86_64 (`--target=linux`), into `linux/` in the output folder with
-  modules of its own. `-g` in the profile is left out, as bobc refuses it there (LX-18). It runs with Debug > Run on Host. The runtime: `linuxRuntime`,
+  modules of its own. `-g` is left out when `bobDebug.py` isn't beside the runtime, as such a bobc refuses it. It runs with Debug > Run on Host, and F5 debugs it there. The runtime: `linuxRuntime`,
   else bobc's folder, else `out/build/linux-release/lib` beside bobc's build.
 - **Paths** are relative to bob.json5. Unknown keys, a target without name or main, an unknown kind, two targets with
   one name and freestanding without entry are errors, listed in the build area (and `build_presets`' `errors`).

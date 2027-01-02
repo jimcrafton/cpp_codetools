@@ -63,5 +63,7 @@ target_compile_definitions(codetools_guitests PRIVATE CODETOOLS_EXE="$<TARGET_FI
     DEBUG_FIXTURE_DLL_SOURCE="${CMAKE_SOURCE_DIR}/unittests/fixtures/debug_target/dll.cpp"
     # the bob test opens one of bob's own test programs (skipped without a checkout)
     BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}"
+    # one whose bobc has -g for Linux (unittests/CMakeLists.txt)
+    BOB_LINUX_TEST_ROOT="${CPPCODETOOLS_BOB_LINUX_ROOT}"
     # the installer tests make MSIs with it (skipped without a built one)
     WINSTALLER_TEST_ROOT="${CPPCODETOOLS_WINSTALLER_ROOT}")

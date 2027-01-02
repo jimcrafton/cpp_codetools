@@ -82,8 +82,9 @@ bob.json5**. F5 works as in C++: breakpoints and stepping are on bob lines, and 
 If the folder also has a `CMakeLists.txt`, CMake builds it.
 
 A target can be a program for Linux: `{ name: "hello-linux", main: "hello.bob", system: "linux" }`. It is built here, into `linux/` in the output
-folder, and runs on a Linux host (below). bobc has no debug information for Linux yet, so `-g` is left out. The runtime for Linux is looked for beside
-bobc and in bob's `linux-release` build; `linuxRuntime: "<folder>"` names another.
+folder, and runs on a Linux host (below). The runtime for Linux is looked for beside
+bobc and in bob's `linux-release` build; `linuxRuntime: "<folder>"` names another. Debugging it takes a bobc and a runtime with `-g` for Linux: then
+`bobDebug.py` is beside `libbobrt.a`. With an older one `-g` is left out.
 
 ## Linux hosts
 
@@ -147,7 +148,8 @@ debugger is the host's own: `lldb-dap` 20 or later, else `gdb` 14 or later; inst
   Closing the tab ends the program. With **Options > Remote Hosts > Run programs in the Terminal panel** off, what it prints is in the Debug panel's
   console (F5) or Output's Program tab (Ctrl+F5), and it gets no input. On a Mac, F5 always works that way.
 - Attach, Open Crash Dump... and Start Debugging... are for this computer. A program started by F5 there can't be detached.
-- bob programs run there, but without breakpoints until bobc writes debug information for Linux.
+- A bob program for Linux is debugged there too, with breakpoints in your files here. Strings, arrays and objects are shown as bob shows them; the
+  sources needn't be on the host. In a core dump of one, that takes gdb: with lldb they are plain memory.
 - Only you can start something on the host. Claude and scripts can look at the stopped program and step it. With lldb, evaluating expressions and
   conditional breakpoints need the full MCP policy, because lldb can run commands there; a breakpoint that already has a condition is left out.
 

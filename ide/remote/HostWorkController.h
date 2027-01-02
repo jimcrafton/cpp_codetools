@@ -47,6 +47,7 @@ namespace codetools
             std::string target;
             bool debug = false;               // onDebugReady instead of running it
             bool inTerminal = true;           // run() sets it, from the setting
+            bool bob = false;                 // built here by bobc: says so when it has no debug information
             std::string there;                // built there: its path; exe and files are empty then
             std::string cwdThere;
             std::filesystem::path exe;        // built here: sent first
@@ -101,7 +102,9 @@ namespace codetools
         std::shared_ptr<remote::HostTerminal> newTerminal(const std::shared_ptr<remote::Agent>& agent, const std::string& host, const std::string& name);
         // On the worker: finds the debugger; what it gives back starts it.
         std::function<void()> prepareDebug(const std::shared_ptr<remote::Agent>& agent, const remote::HostInfo& info, const std::string& host, const std::string& wanted, const Program& program,
-                                           const remote::HostProcessOptions& there, const std::string& source);
+                                           const remote::HostProcessOptions& there, remote::DebugPlace place, const std::string& bobScript);
+        // On the worker: bobDebug.py, for lldb, into the work folder's debug/. Its path there; empty: why not.
+        std::string sendBobScript(remote::Agent& agent, const std::string& host, const remote::DebugPlace& place, const std::string& script, std::string& error);
         // On the worker. nullopt: none, and why.
         std::optional<remote::HostDebugger> findDebugger(const std::shared_ptr<remote::Agent>& agent, const std::string& host, const std::string& wanted, std::string& error);
         static std::string wantedDebugger(const std::string& host);   // the setting

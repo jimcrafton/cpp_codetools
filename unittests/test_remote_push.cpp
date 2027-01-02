@@ -415,6 +415,10 @@ TEST(RemoteElf, SaysWhatAProgramNeeds) {
     ASSERT_TRUE(ls);
     EXPECT_NE(ls->interpreter.find("ld-linux"), std::string::npos);
     EXPECT_EQ(ls->glibc.rfind("2.", 0), 0u) << ls->glibc;
+    EXPECT_EQ(ls->bobScript, "") << "not a bob program";
+    EXPECT_EQ(recordedFolder(f.path() / "ls", "D:/Some/Folder"), "D:/Some/Folder") << "not in it";
+    f.write("names", std::string("\0d:/some/folder2\0d:/SOME/folder/a.bob\0", 38));
+    EXPECT_EQ(recordedFolder(f.path() / "names", "D:/Some/Folder"), "d:/SOME/folder");
 
     f.write("text", "hello");
     EXPECT_FALSE(readProgram(f.path() / "text"));

@@ -709,6 +709,43 @@ TEST_F(HostsGui, AProgramBuiltOnTheHostIsDebuggedAndRunThere) {
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return wslssh::outputOf("wsl.exe -e pgrep -f ^" + home_ + "/.codetools/work/").empty(); }));
 }
 
+// F5 on a bob program built here: it stops there on the line of the file here, which was never sent.
+TEST_F(HostsGui, ABobProgramBuiltHereIsDebuggedThere) {
+    const fs::path bob = fs::path(BOB_LINUX_TEST_ROOT) / "out" / "build";
+    if (!canDebugThere() || !fs::exists(bob / "x64-release" / "bin" / "bobc.exe") || !fs::exists(bob / "linux-release" / "lib" / "bobDebug.py")) {
+        GTEST_SKIP() << "no WSL with gdb, or no bobc with -g for Linux under " << BOB_LINUX_TEST_ROOT;
+    }
+    const fs::path folder = root_ / "folder";
+    std::ofstream(folder / "bob.json5") << "{ bobc: \"" << (bob / "x64-release" / "bin" / "bobc.exe").generic_string()
+                                        << "\", targets: [{ name: \"hello\", main: \"hello.bob\", system: \"linux\" }] }\n";
+    const std::string text = "program hello, 0.1.0\n{\n    msg main: (args: array) -> int32 {\n        name := \"fido the dog\";\n        Console printLine: name;\n        return 5;\n    }\n}\n";
+    std::ofstream(folder / "hello.bob", std::ios::binary) << text;
+    guitest::App app(CODETOOLS_EXE, arguments("Here = wsl", {}, false));
+    app.clickSegment("explorerModes", 0);   // Files
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { app.findRow("explorerTree", "hello.bob"); return true; }));
+    app.doubleClickRow("explorerTree", "hello.bob");
+    ASSERT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return app.textOf("cppEditorText") == text; })) << app.textOf("cppEditorText");
+    choose(app, "Connect to Host...", L"Here");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(questioned(app));
+    app.pressKey('Y');
+    ASSERT_TRUE(says(app, "Connected to Here: Linux "));
+    app.click("cppEditorText");
+    app.key(VK_HOME, true);
+    for (int i = 1; i < 6; ++i) {
+        app.key(VK_DOWN);
+    }
+    app.key(VK_F9);
+
+    app.key(VK_F5);
+    ASSERT_TRUE(debugger(app, "hello.bob:6")) << app.textOf("debugStatus") << "\n" << app.textOf("outputText") << "\n" << app.textOf("buildOutput");
+    EXPECT_NE(app.textOf("debugStatus").find("Paused"), std::string::npos) << app.textOf("debugStatus");
+    app.key(VK_F5);
+    EXPECT_TRUE(debugger(app, "Exited")) << app.textOf("debugStatus");
+    EXPECT_NE(app.textOf("debugConsole").find("fido the dog"), std::string::npos) << app.textOf("debugConsole");
+    EXPECT_EQ(app.textOf("outputText").find("no debug information"), std::string::npos) << app.textOf("outputText");
+}
+
 // A Windows program can't run there, so Run on Host builds it there, without the host being picked first.
 TEST_F(HostsGui, RunOnHostBuildsACMakeProjectThere) {
     if (!canDebugThere()) {

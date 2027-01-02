@@ -482,7 +482,7 @@ TEST_F(RemoteBuild, WhatWasBuiltThereIsDebuggedFromHere) {
         SCOPED_TRACE(name);
         const std::optional<HostDebugger> debugger = chooseDebugger(tools, name, error);
         ASSERT_TRUE(debugger) << error;
-        const std::unique_ptr<dbg::DapSession> session = debugSession(agent, *debugger, home_.folder(), PathMap(project_.path(), source));
+        const std::unique_ptr<dbg::DapSession> session = debugSession(agent, *debugger, {home_.folder(), PathMap(project_.path(), source), {}, {}, {}, nullptr});
         ASSERT_TRUE(session->addBreakpoint(project_.path() / "lib" / "helper.cpp", 1).ok);
         ASSERT_TRUE(session->launch(options).ok);
         dbg::Snapshot s = session->waitForStop();

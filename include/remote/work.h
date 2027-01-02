@@ -10,6 +10,7 @@ namespace remote {
 constexpr std::size_t kMaxPathBytes = 4096;
 constexpr const char* kSourceArea = "src";
 constexpr const char* kRunArea = "run/";
+constexpr const char* kDebugArea = "debug/";
 
 // One folder's or file's name of our own making: letters, digits and . _ - (not first a dot), at most 100.
 bool safeName(const std::string& name);
