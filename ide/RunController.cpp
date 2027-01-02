@@ -12,6 +12,7 @@
 #include <Settings.h>
 
 #include <build/bobbackend.h>
+#include <build/cmakebackend.h>
 #include <remote/elf.h>
 
 #include <newui/dockcontroller.h>
@@ -139,6 +140,22 @@ namespace codetools
         return debugger_->active() || program_.running() || pending_.has_value() || hostWork_->busy();
     }
 
+    bool RunController::buildThere(const std::filesystem::path& built)
+    {
+        const std::shared_ptr<build::Backend> backend = build_->session().backend();
+        if (build_->onHost() || backend == nullptr || backend->kind() != build::CMakeBackend::kKind || (!built.empty() && remote::readProgram(built)))
+        {
+            return true;   // there already, or what is built here is sent
+        }
+        if (!build_->buildOnHost(true))
+        {
+            say(build_->session().status().running ? "a build is running: wait for it, or cancel it" : "this folder can't be built on the host");
+            return false;
+        }
+        OutputController::append("run: a program built here doesn't run on " + build_->hostName() + ", so it is built there; the Build Host toolbar goes back to this computer");
+        return true;
+    }
+
     bool RunController::hostReady()
     {
         if (hostWork_->connected() && !hostWork_->busy())
@@ -184,6 +201,7 @@ namespace codetools
         }
         const std::vector<build::TargetInfo> targets = session.targets();
         std::string name = !product.empty() ? product : session.selectedTarget().empty() ? "all" : session.selectedTarget();
+        std::filesystem::path built;
         std::string error;
         if (!targets.empty())
         {
@@ -195,6 +213,11 @@ namespace codetools
                 return;
             }
             name = target->name;
+            built = std::filesystem::u8path(target->artifact);
+        }
+        if (mode == Mode::Host && !buildThere(built))
+        {
+            return;
         }
         beginTarget(mode, name, std::nullopt, byUser);
     }

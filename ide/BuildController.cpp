@@ -405,11 +405,16 @@ namespace codetools
 
     void BuildController::offerHost(const std::string& name)
     {
+        const bool offered = !name.empty() && name != offeredHost_;
         offeredHost_ = name;
         hostGone_ = onHost() || waitsForHost_;
         if (hostGone_ && !session_.status().running)
         {
             leaveHost();
+        }
+        if (offered && !onHost() && hostRows().size() > 1)
+        {
+            OutputController::append("build: builds still run on this computer; to build on " + name + ", pick it in the Build Host toolbar");
         }
     }
 
