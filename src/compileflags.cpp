@@ -114,6 +114,12 @@ std::vector<std::string> cleanCommandLineImpl(const std::vector<std::string>& co
             arg[0] = '/';   // "-Fo..." is "/Fo..." to cl
         }
 
+        // libclang's loader has already read the response files that exist. One left here is missing, such as the "@a.cpp.obj.modmap"
+        // of CMake's C++20 module scan before the first build, and would fail the whole parse.
+        if (arg.size() > 1 && arg[0] == '@') {
+            continue;
+        }
+
         // The compile itself, and what only a real build cares about. ("--" ends the options and
         // introduces the source file, which is dropped: what we add after would become input files.)
         if (arg == "-c" || arg == "-MD" || arg == "-MMD" || arg == "-MP" || arg == "-MG" || arg == "--") {

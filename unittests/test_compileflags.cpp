@@ -159,6 +159,33 @@ TEST(CleanCommandLine, AnMsvcCommandLineGetsClDriverModeAndLosesItsOutputOptions
     EXPECT_FALSE(contains(args, source));
 }
 
+// CMake's C++20 module scan gives every source an "@<object>.modmap", which only the build writes.
+TEST(CleanCommandLine, AResponseFileThatIsNotThereIsLeftOut) {
+    Tree tree;
+    const fs::path source = tree.write("proj/a.cpp", "int a;\n");
+    for (const char* compiler : { "cl.exe", "clang++" }) {
+        const std::vector<std::string> args = cleanCommandLine({ compiler, "-DX", "@CMakeFiles/app.dir/a.cpp.obj.modmap", "-DY", "-c", source.string() },
+                                                               tree.root.string(), source.string());
+        EXPECT_FALSE(contains(args, "@CMakeFiles/app.dir/a.cpp.obj.modmap")) << compiler;
+        EXPECT_TRUE(contains(args, "-DX")) << compiler;
+        EXPECT_TRUE(contains(args, "-DY")) << compiler;
+    }
+}
+
+TEST(CompileFlagsFor, ASourceIsReadBeforeAndAfterTheBuildWritesItsModuleMap) {
+    Tree tree;
+    const fs::path source = tree.write("proj/a.cpp", "int fromA() { return 1; }\n");
+    tree.write("proj/build/compile_commands.json",
+        "[{\"directory\": " + json(tree.root / "proj" / "build") + ", \"file\": " + json(source) +
+        ", \"command\": \"cl.exe /nologo -std:c++20 @a.cpp.obj.modmap /Foa.obj -c " + source.generic_string() + "\"}]\n");
+    const std::vector<std::string> before = compileFlagsFor(source.string()).args;
+    cpptools::Parser parser;
+    EXPECT_FALSE(parser.parseFile(source.string(), before).symbols.empty());
+
+    tree.write("proj/build/a.cpp.obj.modmap", "");
+    EXPECT_EQ(compileFlagsFor(source.string()).args, before) << "the same flags, so the index doesn't read it again";
+}
+
 TEST(CompileFlagsFor, NothingFoundMeansTheDefaults) {
     Tree tree;
     const fs::path file = tree.write("lonely/a.cpp", "int a;\n");

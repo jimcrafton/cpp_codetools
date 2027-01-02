@@ -186,8 +186,8 @@ TEST(RunTarget, TheDialogLeavesOutWhatAStartWouldRefuse) {
     EXPECT_TRUE(found->cwd.empty());
     EXPECT_EQ(found->args, "");
     EXPECT_NE(found->source.find("not on this computer"), std::string::npos) << found->source;
-    const build::TargetInfo far{"far", "executable", "application", "//run-target-test.invalid/share/far.exe"};
-    EXPECT_FALSE(prefillLaunch({far}, "far", "", settings, p.folder));
+    const build::TargetInfo elsewhere{"far", "executable", "application", "//run-target-test.invalid/share/far.exe"};
+    EXPECT_FALSE(prefillLaunch({elsewhere}, "far", "", settings, p.folder));
     paths::setTouchObserver(before);
     for (const std::wstring& path : touched()) {
         EXPECT_EQ(path.find(L"invalid"), std::wstring::npos);
