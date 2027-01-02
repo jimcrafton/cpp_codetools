@@ -92,6 +92,7 @@ protected:
             GTEST_SKIP() << "no C++ compiler in WSL";
         }
         program_.folder = folder();
+        program_.mac = onMac();
         program_.gdb = GetParam() == "gdb";
         if (program_.gdb) {
             arguments_ = {"gdb", "-q", "-i", "dap"};

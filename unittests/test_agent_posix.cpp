@@ -118,6 +118,24 @@ TEST(PosixProcess, KillEndsWhatItStartedAndWhatLeftTheGroup) {
     ::kill(away, SIGKILL);
 }
 
+// As ninja does with each command it runs; and what started it is killed first.
+TEST(PosixProcess, KillEndsWhatHasAGroupOfItsOwn) {
+    Lines lines;
+    Process process;
+    std::string error;
+    ASSERT_TRUE(process.start(shell("perl -e 'setpgrp(0, 0); exec @ARGV' sh -c 'sleep 1000 & echo $!; echo $$; wait' & wait"), lines.handler(), {}, error)) << error;
+    const pid_t inner = std::atoi(lines.wait(0).c_str());
+    const pid_t outer = std::atoi(lines.wait(1).c_str());
+    ASSERT_GT(inner, 0);
+    ASSERT_GT(outer, 0);
+    EXPECT_EQ(::getpgid(inner), outer);
+    EXPECT_TRUE(process.contains(static_cast<unsigned long>(inner)));
+    process.kill();
+    process.wait();
+    EXPECT_TRUE(gone(inner));
+    EXPECT_TRUE(gone(outer));
+}
+
 TEST(PosixProcess, AHelperLeftRunningDoesNotKeepTheRunGoing) {
     const auto began = std::chrono::steady_clock::now();
     std::vector<std::string> lines;

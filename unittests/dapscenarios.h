@@ -25,6 +25,7 @@ using namespace dbg;
 struct Program {
     std::string folder;   // there: target.cpp and target
     bool gdb = false;
+    bool mac = false;
 
     std::filesystem::path source() const { return folder + "/target.cpp"; }
 };
@@ -270,8 +271,14 @@ inline void crashes(DapSession& session, const Program& program) {
     EXPECT_EQ(s.state, SessionState::Paused) << say(s);
     EXPECT_EQ(s.stop.kind, StopKind::Exception);
     EXPECT_EQ(s.stop.exceptionCode, 0u);
-    EXPECT_NE(s.stop.text.find("SIGSEGV"), std::string::npos) << s.stop.text;
+    EXPECT_NE(s.stop.text.find(program.mac ? "EXC_BAD_ACCESS" : "SIGSEGV"), std::string::npos) << s.stop.text;
     EXPECT_EQ(s.current.line, lineOf("CRASH"));
+    if (program.mac) {   // lldb stops at the same instruction again, each time: the crash never reaches the program
+        EXPECT_EQ(run(session).current.line, lineOf("CRASH"));
+        session.terminate();
+        EXPECT_EQ(session.snapshot().state, SessionState::Exited);
+        return;
+    }
     expectExit(run(session), 128 + 11);
 }
 
@@ -337,7 +344,9 @@ inline void listsThreads(DapSession& session, const Program& program) {
     ASSERT_EQ(threads.size(), 2u);
     EXPECT_TRUE(threads[0].current);
     EXPECT_FALSE(threads[1].current);
-    EXPECT_EQ(threads[0].systemId, s.processId.value_or(0));
+    if (!program.mac) {
+        EXPECT_EQ(threads[0].systemId, s.processId.value_or(0));
+    }
     EXPECT_GT(threads[1].systemId, threads[0].systemId);
     ASSERT_TRUE(session.selectThread(threads[1].engineId).ok);
     EXPECT_NE(session.snapshot().stack.at(0).ip, s.stack.at(0).ip);

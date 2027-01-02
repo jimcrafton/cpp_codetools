@@ -153,7 +153,8 @@ std::uint32_t numberAfter(const std::string& text, const char* word) {
     if (at == std::string::npos) {
         return 0;
     }
-    return static_cast<std::uint32_t>(std::strtoul(text.c_str() + at + std::char_traits<char>::length(word), nullptr, 10));
+    const char* const number = text.c_str() + at + std::char_traits<char>::length(word);
+    return static_cast<std::uint32_t>(std::strtoul(number, nullptr, number[0] == '0' && number[1] == 'x' ? 16 : 10));   // "tid = 0x3a5f1c" on a Mac
 }
 
 std::string jsonText(const std::string& text) {
