@@ -272,7 +272,7 @@ void closingLeavesNothing(const HostConnection& connection, bool kill) {
     auto host = std::make_unique<Connected>(connection, home.folder());
     ASSERT_TRUE(host->started()) << host->problem;
     Ran ran;
-    const std::string hides = onMac() ? "" : "$(setsid sh -c 'sleep 1000 >/dev/null & echo $!')";   // a Mac has only the group
+    const std::string hides = onMac() ? "" : "$(setsid sh -c 'sleep 1000 >/dev/null & echo $!')";   // a Mac knows them by their session
     ASSERT_NE(host->agent.open("process", request("echo $PPID $$ $(sh -c 'sleep 1000 >/dev/null & echo $!') " + hides + "; exec yes >&2"), ran.handler()), 0u);
     const std::string pids = firstLine(ran);
     ASSERT_NE(pids.find(' '), std::string::npos);

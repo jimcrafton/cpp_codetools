@@ -124,7 +124,8 @@ ssh's questions go through `ide/Askpass`, which git uses too.
 - Jobs: `process` (arguments, folder, environment, input, both outputs as bytes, exit code, cancel) and `tools`. File jobs come with RH-2.
 - `build::Process` for Linux and macOS is `src/build/process_posix.cpp`, for feature 36 too. A run's processes are ended by their group and, on Linux,
   by a variable that all of them carry, so one that left the group ends as well. The agent also adopts orphans, collects the ended ones, and ends
-  the rest when it goes. A Mac has only the group: something that leaves it there would stay.
+  the rest when it goes. On a Mac each run has a session of its
+  own, and all in it end (ninja gives each command its own group, so the group wasn't enough); only something that begins another session would stay.
 - The agent ends when its input does, on a signal, or after 5 minutes without a word (codetools says one every 30 seconds).
 - Tools are looked for with the PATH of the user's login shell, which plain ssh doesn't give. The folders of `remote.toolFolders` (2027-01-02, by
   host, only in the user's settings) go before it, for everything the agent finds and runs: `remote::toolFolders`, the agent's "path" message.
@@ -489,7 +490,7 @@ and 20 deletions; 6a to 6d first, git on the host (6e) after them.
 - Tests: `agent_tests` (`AgentGit`), `remote_tests` (`RemoteGit`: a push over ssh with a passphrase, and that nothing the repository names runs), a GUI test.
 
 **The agent on a Mac (2027-01-01):** compiled for arm64 for the first time, with zig from Windows (`-target aarch64-macos.13.0`); one line didn't compile.
-`agent_tests` pass on a Mac with macOS 26.7 (watching is by looking every few seconds there, and `contains()` knows only the process group). Since
+`agent_tests` pass on a Mac with macOS 26.7 (watching is by looking every few seconds there, and `contains()` knows only the session). Since
 then the build makes `<bin>/agents/codetools_agent-macos-arm64` (`cmake/agent.cmake`) where it finds zig, which `tools/zig/requirements.txt` pins and explains;
 the target `agent_tests_mac` makes the tests, to be copied to a Mac and run there. The IDE connects to one.
 Building and running there work (2027-01-01). Xcode's `lldb-dap` isn't on the PATH: the agent asks `xcode-select -p`. F5 with the Terminal panel failed there
@@ -497,6 +498,19 @@ Building and running there work (2027-01-01). Xcode's `lldb-dap` isn't on the PA
 `get-task-allow`. So F5 on a Mac doesn't use the Terminal panel (`debugsInTerminal`); with that, F5 stops at a breakpoint
 and shows the variables (macOS 26.7, Xcode 26.6, 2027-01-01). Not tried: gdb or another LLVM's `lldb-dap` there, core dumps, the editors' headers.
 Developer mode must be on (`sudo DevToolsSecurity -enable`): over ssh nobody can answer macOS's question.
+
+**RH-0 to RH-4 against a Mac (2027-01-02, macOS 26.7.3, Xcode 26.6's lldb-dap):** the same tests as for WSL, over ssh on the local network:
+`CODETOOLS_TEST_HOST=me@mac remote_tests` (`unittests/remotehost.h`; `CODETOOLS_TEST_SSH_CONFIG` names a file for ssh's `-F`).
+
+- **Works:** install, jobs, terminal, push, CMake build, problems, cancel, targets; launch, steps, conditions, data breakpoints, threads, attach and detach.
+  Connecting and one command takes about 0.2 s.
+- **Fixed:** the install read past the program; Cancel left ninja's commands running; other threads than the first weren't listed (lldb writes their
+  numbers in hexadecimal there).
+- **Different there:** a crash is `EXC_BAD_ACCESS`, not `SIGSEGV`, and going on stops at it again, so the program is ended with Stop.
+- **Doesn't work:** F5 with the Terminal panel (Xcode's lldb-dap), core dumps, bob programs (bobc here builds for Linux only), the host's headers in the editors.
+- **Long paths:** a header of Xcode's SDK has about 130 characters. In a project with a long path its copy here can go over Windows' 260, and then it
+  can't be opened from Problems.
+- **Not tried:** RH-6 (a folder opened on a Mac), an Intel Mac (no helper program is built for it).
 
 ## Security (extends `ide-mcp-security.md`)
 
@@ -536,7 +550,7 @@ RH-0 to RH-3 are in order. RH-4's interface extraction can start any time, and s
 - **Dropped connection** ends the build or debug session. Say so, and reconnect on demand, not in a loop. Builds that survive a disconnect are out of scope at first.
 - **ssh from Windows, measured in RH-0** (to an sshd in WSL on this computer, so without a real network): connecting and one command 0.11 to
   0.13 s, 0.25 s the first time; round trip on an open connection 0.52 ms median, 0.65 ms at the 95th percentile. A command through `wsl.exe`
-  takes 0.08 to 0.15 s. Still to try: a real network, and a Mac.
+  takes 0.08 to 0.15 s. To a Mac on the local network 0.19 to 0.34 s (2027-01-02). Still to try: a slow network.
 
 ## Decisions
 

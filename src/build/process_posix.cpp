@@ -18,6 +18,9 @@
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -65,6 +68,11 @@ namespace {
 constexpr int kPollMs = 15;
 constexpr int kLowPriority = 5;       // added to the child's niceness
 constexpr const char* kRunVariable = "CODETOOLS_RUN";
+#ifdef __APPLE__
+constexpr bool kOwnSession = true;    // how a run's processes are found there: ninja puts each command in a group of its own
+#else
+constexpr bool kOwnSession = false;
+#endif
 
 class File {
 public:
@@ -114,9 +122,9 @@ std::vector<char*> pointers(std::vector<std::string>& words) {
 // In the child, between fork and exec: only calls that are safe there.
 [[noreturn]] void becomeProgram(const char* file, char* const* args, char* const* env, const char* folder, bool lowPriority, bool terminal, int in, int out, int err, int report) {
     int failed = 0;
-    if (!terminal) {
+    if (!terminal && !kOwnSession) {
         ::setpgid(0, 0);
-    } else if (::setsid() < 0 || ::ioctl(in, TIOCSCTTY, 0) != 0) {   // a session of its own (and so a group), and the terminal is that session's
+    } else if (::setsid() < 0 || (terminal && ::ioctl(in, TIOCSCTTY, 0) != 0)) {   // a session of its own (and so a group), and the terminal is that session's
         failed = errno;
     }
     if (lowPriority && ::nice(kLowPriority) == -1) {
@@ -209,8 +217,9 @@ struct Stream {
     }
 };
 
-// The processes with this variable in their environment, however far from the first one. Linux only: /proc.
-std::vector<pid_t> processesWith(const std::string& variable) {
+// The processes of a run, besides its first. Linux: those with this variable in their environment, however far from the first one. A Mac shows nobody
+// the environment of its own programs: those in the first one's session. (Not its children's children: a debugger is the parent of what it attaches to.)
+std::vector<pid_t> processesOf(const std::string& variable, pid_t first) {
     std::vector<pid_t> found;
 #ifdef __linux__
     DIR* folder = ::opendir("/proc");
@@ -233,8 +242,29 @@ std::vector<pid_t> processesWith(const std::string& variable) {
         }
     }
     ::closedir(folder);
+    (void)first;
+#elif defined(__APPLE__)
+    int mine[4] = {CTL_KERN, KERN_PROC, KERN_PROC_UID, static_cast<int>(::geteuid())};
+    std::size_t size = 0;
+    if (::sysctl(mine, 4, nullptr, &size, nullptr, 0) != 0) {
+        return found;
+    }
+    std::vector<kinfo_proc> all(size / sizeof(kinfo_proc) + 64);   // more may have started
+    size = all.size() * sizeof(kinfo_proc);
+    if (::sysctl(mine, 4, all.data(), &size, nullptr, 0) != 0) {
+        return found;
+    }
+    all.resize(size / sizeof(kinfo_proc));
+    for (const kinfo_proc& one : all) {
+        const pid_t pid = one.kp_proc.p_pid;
+        if (pid > 0 && pid != first && one.kp_proc.p_stat != SZOMB && ::getsid(pid) == first) {
+            found.push_back(pid);
+        }
+    }
+    (void)variable;
 #else
     (void)variable;
+    (void)first;
 #endif
     return found;
 }
@@ -380,7 +410,7 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
     }
     gWaited.insert(pid);
     waited.unlock();
-    if (!terminal) {   // a group's first can't begin a session
+    if (!terminal && !kOwnSession) {   // a group's first can't begin a session
         ::setpgid(pid, pid);   // the child does it too: whoever comes first
     }
     outWrite.reset();
@@ -475,14 +505,18 @@ void Process::pump(LineHandler onLine, LineHandler onErrorLine, ExitHandler onEx
 
 void Process::endTree() const {
     static constexpr int kPasses = 20;   // it may start more while we look
+    static constexpr useconds_t kWaitUs = 1000;
     ::kill(-pid_, SIGKILL);
     for (int pass = 0; pass < kPasses; ++pass) {
-        const std::vector<pid_t> left = processesWith(run_);
+        const std::vector<pid_t> left = processesOf(run_, pid_);
         if (left.empty()) {
             return;
         }
         for (const pid_t pid : left) {
             ::kill(pid, SIGKILL);
+        }
+        if (kOwnSession) {
+            ::usleep(kWaitUs);   // an ended one is still listed for a moment
         }
     }
 }
@@ -549,7 +583,7 @@ bool Process::contains(unsigned long pid) const {
     if (::getpgid(static_cast<pid_t>(pid)) == pid_) {
         return true;
     }
-    for (const pid_t one : processesWith(run_)) {
+    for (const pid_t one : processesOf(run_, pid_)) {
         if (static_cast<unsigned long>(one) == pid) {
             return true;
         }
