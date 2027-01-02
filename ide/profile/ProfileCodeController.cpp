@@ -504,8 +504,8 @@ namespace codetools
             }
         }
         const auto text = textInEditor(file.path);
+        enum class Found { Here, Changed, Unknown, Missing };   // out here: MSVC loses its == in a lambda inside a lambda
         opener_.add([this, loop = loop_, file, line, places, snapshot = text ? std::optional<newui::text::PieceTree>(text->first) : std::nullopt]() {
-            enum class Found { Here, Changed, Unknown, Missing };
             Found found = Found::Here;
             std::size_t at = line;
             const SourceState state = sourceState(file);
