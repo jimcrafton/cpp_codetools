@@ -271,6 +271,10 @@ FileList filesNamed(const fs::path& folder, const std::vector<std::string>& name
     return list;
 }
 
+bool tellsChanges(fs::file_time_type written) {
+    return fs::file_time_type::clock::now() - written > std::chrono::seconds(2);
+}
+
 bool SumCache::sum(const fs::path& file, std::string& sum, std::size_t& size, bool& script) {
     std::error_code ec;
     const fs::file_time_type time = fs::last_write_time(file, ec);
@@ -287,6 +291,7 @@ bool SumCache::sum(const fs::path& file, std::string& sum, std::size_t& size, bo
             return true;
         }
     }
+    const bool keep = tellsChanges(time);   // before it is read
     std::ifstream in(file, std::ios::binary);
     if (!in) {
         return false;
@@ -311,7 +316,11 @@ bool SumCache::sum(const fs::path& file, std::string& sum, std::size_t& size, bo
     size = total;
     sum = all.finish();
     std::lock_guard<std::mutex> lock(mutex_);
-    entries_[file] = {time, size, sum, script};
+    if (keep) {
+        entries_[file] = {time, size, sum, script};
+    } else {
+        entries_.erase(file);
+    }
     return true;
 }
 

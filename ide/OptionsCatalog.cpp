@@ -200,8 +200,15 @@ namespace codetools
                        "Stop at a pre, post or check that: of a bob program that fails."),
             boolOption(S::kShowExternalCode, "Debugger", "Show external code",
                        "List every frame in the call stack. Off: frames without source and bob's runtime are one row, which a click opens."),
+            boolOption(S::kPerformanceOpens, "Performance", "Show when a program starts",
+                       "Bring the Performance panel to the front at F5 and Ctrl+F5. It records either way."),
+            boolOption(S::kPerformanceCounts, "Performance", "Count threads and handles",
+                       "Also threads, handles, GDI and USER objects. Applies from the next start."),
+            textOption(S::kPerformanceMarks, "Performance", "Mark output lines",
+                       "A regular expression, such as error|loaded. Lines of the program's output that match get a mark on the time axis, which a click "
+                       "opens. Applies from the next start."),
             intOption(S::kPerformanceReadings, "Performance", "Readings per second",
-                      "How often a program started with Ctrl+F5 is measured. Applies from the next start.", 1, 10, ""),
+                      "How often a program you start is measured. Applies from the next start.", 1, 10, ""),
             textOption(S::kTerminalProfiles, "Terminal", "Profiles",
                        "The shells a new tab offers, separated by ; and the default first: PowerShell, Command Prompt, Developer PowerShell, "
                        "or your own as Name = command line."),

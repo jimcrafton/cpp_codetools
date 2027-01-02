@@ -33,6 +33,7 @@ namespace scripting::detail
     // What the IDE's hosts offer (scriptide.cpp, scriptproject.cpp).
     void bindIde(pybind11::module_& module);
     void bindProject(pybind11::module_& module);
+    void bindUsage(pybind11::module_& module);      // scriptusage.cpp; after bindProject, whose _json it uses
     void bindEvents(pybind11::module_& module);     // scriptevents.cpp
     void bindDesigner(pybind11::module_& module);   // scriptdesigner.cpp; after bindProject, whose _json and _tree it uses
     void bindCreate(pybind11::module_& module);     // scriptcreate.cpp

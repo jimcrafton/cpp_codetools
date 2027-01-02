@@ -37,6 +37,10 @@ FileList filesOf(const std::filesystem::path& folder, git::Client* repository, c
 // What the user named: files and folders in `folder`, relative to it. Build output too, but no links.
 FileList filesNamed(const std::filesystem::path& folder, const std::vector<std::string>& names, const std::atomic<bool>& cancel, std::string& error);
 
+// Whether a file's time says that it is as it was read, if that was after this call. Windows gives all writes within some 15 ms the same time (2 s on
+// FAT), so a file written just now may be written again and not show it.
+bool tellsChanges(std::filesystem::file_time_type written);
+
 // The sums of files here, kept while their size and time stay the same. Any thread.
 class SumCache {
 public:

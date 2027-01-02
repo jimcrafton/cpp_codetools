@@ -295,7 +295,7 @@ Sample-based PGO compiles again using a recorded profile. MSVC announced it in M
 |---|---|---|---|
 | **US-0** (built) | `UsageSampler`, `UsageHistory`, on top of the `Process::usage()` seam; tests | Small | A test program that holds 100 MB and keeps one core busy reads within 5% for both |
 | **US-1** (built) | Panel, model, controller; Ctrl+F5 | Small–medium | A run shows both graphs, children included; reading costs under 0.5% of a core |
-| **US-2** | F5: `processId`, paused shading, events on the axis; `usage_report`; extra counters | Small–medium | Stops are marked; attach works too |
+| **US-2** (built) | F5: `processId`, paused shading, events on the axis; `usage_report`; extra counters | Small–medium | Stops are marked; attach works too |
 | Later | A program on a host: `/proc` readings through `codetools_agent` | Small | |
 
 ### As built (US-0 and US-1, 2026-12-30)
@@ -313,6 +313,21 @@ Sample-based PGO compiles again using a recorded profile. MSVC announced it in M
 - **Setting:** `performance.readingsPerSecond`, 1 to 10, from the next start.
 - **A program that ends before a second reading** has no graph: "ended before it could be measured". A bob uefi target shows QEMU, which runs it.
 - **Cost:** 0.13 ms of CPU a reading for two processes (Debug build), so 0.05% of a core at 4 a second (`cppbuild_tests` prints it).
+
+### As built (US-2, 2027-01-02)
+
+- **`build::ProcessTree`** (new file) reads a program we only have the pid of, with handles to it and its children. Listing all processes costs
+  3 to 6 ms, so it looks for children after 250 ms, then half as often each time down to every 2 s: 0.2% of a core in all. What a child that is
+  found late used before is not put on the moment it is found. `build::ProcessCounter` counts threads, handles, GDI and USER objects.
+- **`DebuggerController`** has `onProgramStarted` (pid), `onProgramRuns` and `onProgramEnded`, whoever drives the debugger: F5, attach, MCP or
+  Python. The pid is left out at the source for a session that isn't this computer's (`dbg::SwitchSession::isHome()`).
+- **The program started last** is shown; the end of an earlier one that still ran changes nothing. Detaching ends the graph: "detached after 12 s".
+- **Pauses** less than 250 ms apart are one, so stepping is one shaded stretch. At most 1,000 pauses (then the closest are joined) and 1,000 marks
+  (then they are only counted).
+- **Marked output:** with Ctrl+F5 the Program tab's lines; with F5 the debugger's console, read on the sampler's thread. A debugged console program
+  has a window of its own, whose text we don't have. Times are up to a reading late.
+- **`usage_report`** has no process ids. Python: `codetools.usage_report()`.
+- **Settings:** `performance.countObjects`, `performance.markOutput`, `performance.openAtStart`.
 
 ## Heap snapshots (HS)
 

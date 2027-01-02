@@ -1,5 +1,7 @@
 #include "remote/copy.h"
 
+#include "remote/push.h"
+
 #include "hostfiles.h"
 #include "remote/sha256.h"
 
@@ -99,6 +101,10 @@ bool isText(const std::string& bytes) {
 
 std::int64_t ticks(fs::file_time_type time) {
     return static_cast<std::int64_t>(time.time_since_epoch().count());
+}
+
+fs::file_time_type timeOf(std::int64_t ticks) {
+    return fs::file_time_type(fs::file_time_type::duration(ticks));
 }
 
 std::string parentOf(const std::string& path) {
@@ -338,9 +344,11 @@ bool HostCopy::readHere(const std::string& path, std::string& bytes, Here& here)
     if (!before) {
         return false;
     }
+    const bool tells = tellsChanges(timeOf(before->time));
     bytes = readFile(local(path));
     const std::optional<Here> after = find(path);
     here = *before;
+    here.time = tells ? here.time : 0;
     return after && after->size == before->size && after->time == before->time && bytes.size() == before->size;
 }
 
@@ -355,7 +363,17 @@ HostCopy::Is HostCopy::compare(const std::string& path, const std::optional<Here
     if (here->size != entry->second.size) {
         return Is::Changed;
     }
-    return here->time == entry->second.time || Sha256::of(readFile(local(path))) == entry->second.sum ? Is::Same : Is::Changed;
+    if (here->time != 0 && here->time == entry->second.time) {
+        return Is::Same;
+    }
+    const bool tells = tellsChanges(timeOf(here->time));
+    if (Sha256::of(readFile(local(path))) != entry->second.sum) {
+        return Is::Changed;
+    }
+    if (tells) {
+        entry->second.time = here->time;   // not read again
+    }
+    return Is::Same;
 }
 
 bool HostCopy::folderFor(const std::string& path) {
@@ -390,6 +408,9 @@ bool HostCopy::writeHere(const std::string& path, const Fetched& file, const std
         result.notes.push_back(untouched ? "Can't be written here: " + shown(path) : "Changed here meanwhile, so not replaced: " + shown(path));
         return false;
     }
+    // A moment older than any write that follows, so that one always shows; where the disk doesn't keep that, it is read again.
+    const fs::file_time_type time = fs::last_write_time(fresh, ec) - fs::file_time_type::duration(1);
+    fs::last_write_time(fresh, time, ec);
     fs::rename(fresh, to, ec);
     const std::optional<Here> written = ec ? std::nullopt : find(path);
     if (!written) {
@@ -397,7 +418,7 @@ bool HostCopy::writeHere(const std::string& path, const Fetched& file, const std
         result.notes.push_back("Can't be written here: " + shown(path));
         return false;
     }
-    record(path, Entry{file.executable, file.sum, bytes.size(), file.stamp, written->time, 0}, bytes);
+    record(path, Entry{file.executable, file.sum, bytes.size(), file.stamp, written->time == ticks(time) ? written->time : 0, 0}, bytes);
     result.fetched.push_back(path);
     return true;
 }
@@ -589,7 +610,7 @@ bool HostCopy::bring(HostFolder& host, const std::vector<Listed>& files, const s
         } else if (is != Is::Changed) {
             writeHere(path, file, text, mine, result);   // deleted here but changed there: it comes back
         } else if (mine->size == text.size() && Sha256::of(readFile(local(path))) == file.sum) {
-            record(path, Entry{file.executable, file.sum, text.size(), file.stamp, mine->time, 0}, text);
+            record(path, Entry{file.executable, file.sum, text.size(), file.stamp, 0, 0}, text);
         } else {
             addConflict(path, file, std::move(text), result);
         }

@@ -250,6 +250,24 @@ TEST_F(RemoteCopy, WhatChangesOnOneSideReachesTheOther) {
     EXPECT_TRUE(came.sent.empty() && came.deleted.empty());
 }
 
+// Windows gives writes within some 15 ms the same time: the size and the time alone would miss these.
+TEST_F(RemoteCopy, ChangesOfTheSameSizeRightAfterEachOtherAllArrive) {
+    there("printf 00 > a.txt && printf 00 > b.txt");
+    open();
+    sync();
+    for (int i = 10; i < 40; ++i) {
+        write("a.txt", std::to_string(i));
+        EXPECT_EQ(sorted(send({"a.txt"}).sent), "a.txt") << i;
+    }
+    EXPECT_EQ(there("cat a.txt"), "39");
+    // The same time to the tick, as a quick program would leave it.
+    const fs::file_time_type time = fs::last_write_time(at("a.txt"));
+    write("a.txt", "xy");
+    fs::last_write_time(at("a.txt"), time);
+    EXPECT_EQ(sorted(send({"a.txt"}).sent), "a.txt");
+    EXPECT_TRUE(send({"a.txt"}).sent.empty()) << "once is enough";
+}
+
 TEST_F(RemoteCopy, AFileChangedOnBothSidesWaitsForTheUser) {
     there("printf 'base\\n' > a.txt && printf 'base\\n' > b.txt && printf 'base\\n' > gone.txt && printf 'base\\n' > back.txt");
     open();

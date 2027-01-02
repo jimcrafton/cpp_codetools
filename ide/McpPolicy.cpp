@@ -18,7 +18,7 @@ namespace codetools
         const std::set<std::string>& readOnlyTools()
         {
             static const std::set<std::string> tools{"ide_status",   "list_documents", "read_document", "list_commands",
-                                                     "read_output",  "build_presets",  "build_status",  "build_output",
+                                                     "read_output",  "usage_report", "build_presets",  "build_status",  "build_output",
                                                      "list_problems", "cmake_target", "designer_state", "designer_classes",
                                                      "class_find", "class_info", "class_relations", "find_references", "workspace_symbols", "search_files", "script_status",
                                                      "project_templates", "terminal_output",

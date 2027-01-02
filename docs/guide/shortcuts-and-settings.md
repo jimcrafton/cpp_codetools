@@ -101,6 +101,9 @@ Only what you changed needs to be there:
 | `bob.analysisTimeLimit` | `30` | Seconds before a bob check is given up |
 | `debug.breakOnBobTraps`, `debug.breakOnBobContracts` | `true` | Stops the debugger there |
 | `debug.showExternalCode` | `false` | Shows library functions in the call stack |
+| `performance.openAtStart` | `false` | Shows the Performance panel when a program starts |
+| `performance.countObjects` | `false` | Counts threads, handles, GDI and USER objects there. From the next start |
+| `performance.markOutput` | Empty | A regular expression: output lines that match get a mark there. From the next start |
 | `performance.readingsPerSecond` | `4` | How often the Performance panel measures, 1 to 10. From the next start |
 | `remote.copies` | Empty | Where copies of folders on hosts go. Empty: `%LOCALAPPDATA%\codetools\hosts` |
 | `remote.coreDumps` | `false` | A program run on a host without the debugger may leave a core dump when it crashes |

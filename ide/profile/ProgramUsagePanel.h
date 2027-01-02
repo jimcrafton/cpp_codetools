@@ -56,6 +56,9 @@ namespace codetools
     public:
         explicit ProgramUsagePanel(ProgramUsageModel& model);
 
+        // A mark on a graph was clicked.
+        newui::Delegate<ProgramUsagePanel, const ProgramUsageModel::Mark&> onMarkClicked;
+
         void paint(BLContext& ctx) override;
 
     protected:
@@ -77,6 +80,7 @@ namespace codetools
         // In the loaded child.
         newui::Label* program_ = nullptr;
         newui::Label* summary_ = nullptr;
+        newui::Label* counts_ = nullptr;
         newui::Label* cores_ = nullptr;
         newui::Label* ofCores_ = nullptr;
         newui::Label* memory_ = nullptr;

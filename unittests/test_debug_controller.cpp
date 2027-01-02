@@ -89,10 +89,12 @@ public:
     std::string execute(const std::string&) override { return {}; }
 
     dbg::LaunchOptions launched;
+    std::uint32_t pid = 0;   // the program's; 0: not said
 
 private:
     dbg::Result state(dbg::SessionState now) {
         snapshot_.state = now;
+        snapshot_.processId = pid != 0 && now != dbg::SessionState::Exited ? std::optional<std::uint32_t>(pid) : std::nullopt;
         snapshot_.stack.clear();
         ++snapshot_.version;
         return {};
@@ -299,6 +301,31 @@ TEST(DebugService, ExpressionsThatRunCodeNeedTheFullPolicy) {
     ASSERT_TRUE(safe.launch({}).ok);
     dbg::DebugService others(safe, mcp::PolicyLevel::Standard);
     EXPECT_TRUE(mcp::jget(others.callText("debug_evaluate", "{expression: 'x'}").doc(), "ok").get_bool(false));
+}
+
+// The Performance panel looks that pid up here.
+TEST(DebugController, TheProgramsPidIsSaidOnlyForOneOnThisComputer) {
+    bool ended = false;
+    auto owned = std::make_unique<FakeSession>(ended);
+    owned->pid = 4711;
+    auto remote = std::make_unique<FakeSession>(ended);
+    remote->pid = 4712;
+    DebugController c(std::move(owned));
+    DebugController::Report last;
+    c.setChangedHandler([&last](const DebugController::Report& r) { last = r; });
+    ASSERT_TRUE(c.start("prog").ok);
+    c.poll();   // past the initial break
+    c.poll();
+    EXPECT_EQ(last.processId.value_or(0), 4711u);
+    c.stop();
+    c.poll();
+    EXPECT_FALSE(last.processId.has_value());
+    ASSERT_TRUE(c.startOn(std::move(remote), {}).ok);
+    c.poll();
+    c.poll();
+    EXPECT_EQ(last.state, dbg::SessionState::Running);
+    EXPECT_EQ(c.session().snapshot().processId.value_or(0), 4712u);
+    EXPECT_FALSE(last.processId.has_value());
 }
 
 // RH-4: the panels' controller and the tools' service work over any debugger, and the same one.

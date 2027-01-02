@@ -55,7 +55,8 @@ Conditional breakpoints, breakpoints on data, threads, memory and disassembly ha
 
 ## See CPU and memory
 
-**View > Performance** graphs what a program started with Ctrl+F5 uses while it runs, together with the programs it starts:
+**View > Performance** graphs what a program uses while it runs, together with the programs it starts. It follows the one you started last,
+with F5, Ctrl+F5 or **Debug > Attach to Process...**:
 
 - **CPU**, in processor cores in use: 1.8 is one core and most of another.
 - **Memory**, as private bytes: what the program has asked for. Below it are the working set (what is in RAM now) and the peak.
@@ -63,7 +64,21 @@ Conditional breakpoints, breakpoints on data, threads, memory and disassembly ha
 Point at a graph to read both values at that time. The table lists each process; `conhost.exe` is what Windows adds to a console program. Every run is recorded from its start, also while the panel is
 closed, and stays until the next start. After an hour older parts get coarser, but short peaks stay visible. A program that ends within a moment
 can't be measured. If you start a program while you look at this panel, codetools comes back to it after the build; otherwise it shows the
-program's output. Programs you debug (F5) or run on a host aren't shown yet.
+program's output. Programs on a host aren't shown yet.
+
+Marks on the time axis say what happened. Point at one to read it, click it to go there:
+
+- **Circle:** a breakpoint. **Triangle:** an exception or a bob trap. A click opens the line.
+- **Square:** a line the program printed that matches your pattern. Set it in **Options > Performance > Mark output lines**, such as
+  `error|loaded`. With Ctrl+F5 that is the text in Output's Program tab; with F5, the Debug panel's console (`OutputDebugString`), because a
+  debugged console program has a window of its own.
+
+Shaded time is when the debugger held the program, so a flat line there isn't idling. Options can also show threads, handles, GDI and USER
+objects, and bring the panel to the front whenever a program starts.
+
+codetools looks for the programs a debugged program starts every two seconds, and more often at first. One that ends sooner can be missed.
+
+Ask Claude about it, such as "does memory keep growing while this runs?": it reads the same numbers.
 
 ## Make an installer
 

@@ -6,6 +6,7 @@
 #include <newui/uicolormanager.h>
 
 #include <chrono>
+#include <cmath>
 
 namespace codetools
 {
@@ -16,12 +17,38 @@ namespace codetools
     namespace
     {
         constexpr double kFillAlpha = 0.17;
+        constexpr double kPauseAlpha = 0.45;
+        constexpr double kMarkLineAlpha = 0.5;
         constexpr double kLineWidth = 1.5;
         constexpr double kRoom = 4.0;   // around texts
 
         BLRgba32 colorOf(Role role)
         {
             return newui::UIColorManager::colorFor(role).toBLRgba32();
+        }
+
+        BLRgba32 colorOf(Role role, double alpha)
+        {
+            const BLRgba32 color = colorOf(role);
+            return BLRgba32(color.r(), color.g(), color.b(), static_cast<std::uint32_t>(alpha * 255.0));
+        }
+
+        using Mark = ProgramUsageModel::Mark;
+
+        Role roleOf(Mark::Kind kind)
+        {
+            return kind == Mark::Kind::Exception ? Role::ErrorText : kind == Mark::Kind::Breakpoint ? Role::SeriesColor4 : Role::SeriesColor5;
+        }
+
+        // `text`, or its start with "..." where there is less room.
+        std::string fitted(const newui::Font& font, const std::string& text, double width)
+        {
+            std::string shown = text;
+            for (std::size_t bytes = text.size(); bytes > 8 && font.measureText(shown).width > width; bytes = bytes * 3 / 4)
+            {
+                shown = shortened(text, bytes);
+            }
+            return shown;
         }
 
         void drawText(BLContext& ctx, const newui::Font& font, double x, double top, const std::string& text, Role role)
@@ -58,6 +85,15 @@ namespace codetools
                 const double part = x < 0.0f ? 0.0 : x > width ? 1.0 : static_cast<double>(x) / width;
                 const std::chrono::duration<double> range = model_->to() - model_->from();
                 onPointer(*this, model_->from() + std::chrono::duration_cast<Clock::duration>(range * part));
+                cursor().setCursorKind(markAt(at.x) != nullptr ? newui::CursorKind::Hand : newui::CursorKind::Arrow);
+            }
+            return newui::SyncReturn::Handled;
+        });
+        connect(onMouseDown, [this](newui::View&, const newui::Point& at, std::uint32_t, std::uint32_t) {
+            if (const Mark* mark = markAt(at.x))
+            {
+                const Mark clicked = *mark;   // opening it may change the model
+                onMarkClicked(*this, clicked);
             }
             return newui::SyncReturn::Handled;
         });
@@ -150,6 +186,7 @@ namespace codetools
         ctx.fill_rect(BLRect(kScaleWidth, height - 1.0, width, 1.0));
         if (!model_->empty())
         {
+            paintPauses(ctx);
             const double most = top();
             const auto yOf = [&](double value) { return height - 1.0 - value / most * (height - 2.0); };
             const std::vector<Entry> entries = model_->history().thinned(model_->from(), model_->to(), static_cast<std::size_t>(width));
@@ -189,9 +226,73 @@ namespace codetools
             {
                 paintAxis(ctx);
             }
+            paintMarks(ctx);
             paintCrosshair(ctx);
         }
         ctx.restore();
+    }
+
+    const Mark* UsageGraph::markAt(double x) const
+    {
+        const Mark* closest = nullptr;
+        double distance = kMarkReach;
+        if (model_ != nullptr && !model_->empty())
+        {
+            for (const Mark& mark : model_->marks())
+            {
+                const double off = std::abs(placed(xOf(mark.at), 1.0, bounds().size().width) - x);
+                if (off <= distance)
+                {
+                    closest = &mark;
+                    distance = off;
+                }
+            }
+        }
+        return closest;
+    }
+
+    void UsageGraph::paintPauses(BLContext& ctx) const
+    {
+        const double right = bounds().size().width;
+        ctx.set_fill_style(colorOf(Role::ControlBorder, kPauseAlpha));
+        for (const ProgramUsageModel::Pause& pause : model_->pauses())
+        {
+            const double from = placed(xOf(pause.from), 1.0, right);
+            const double to = pause.to ? placed(xOf(*pause.to), 0.0, right) : right;
+            ctx.fill_rect(BLRect(from, 0.0, to - from > 1.0 ? to - from : 1.0, plotHeight()));
+        }
+    }
+
+    void UsageGraph::paintMarks(BLContext& ctx) const
+    {
+        const double half = kMarkSize / 2.0;
+        const double y = plotHeight() - 1.0 - half;
+        double last = -1.0;
+        for (const Mark& mark : model_->marks())
+        {
+            const double x = std::floor(placed(xOf(mark.at), 1.0, bounds().size().width));
+            if (x == last)
+            {
+                continue;   // as many as the program prints
+            }
+            last = x;
+            const Role role = roleOf(mark.kind);
+            ctx.set_fill_style(colorOf(role, kMarkLineAlpha));
+            ctx.fill_rect(BLRect(x, 0.0, 1.0, plotHeight()));
+            ctx.set_fill_style(colorOf(role));
+            if (mark.kind == Mark::Kind::Breakpoint)   // told apart by their shape too
+            {
+                ctx.fill_circle(BLCircle(x + 0.5, y, half));
+            }
+            else if (mark.kind == Mark::Kind::Exception)
+            {
+                ctx.fill_triangle(BLTriangle(x + 0.5, y - half, x + 0.5 + half, y + half, x + 0.5 - half, y + half));
+            }
+            else
+            {
+                ctx.fill_rect(BLRect(x + 0.5 - half, y - half + 1.0, kMarkSize, kMarkSize - 2.0));
+            }
+        }
     }
 
     void UsageGraph::paintAxis(BLContext& ctx) const
@@ -226,16 +327,28 @@ namespace codetools
 
         const newui::Font font = newui::FontManager::uiFont(newui::ControlSize::Small, true);
         const auto boxed = [&](const std::string& label, double top) {
-            const double textWidth = font.measureText(label).width;
+            const std::string shown = fitted(font, label, width - kScaleWidth - 2.0 * kRoom);
+            const double textWidth = font.measureText(shown).width;
             const double boxWidth = textWidth + 2.0 * kRoom;
             // Right of the line, or left of it where there is no room.
             const double left = placed(x + kRoom + boxWidth <= width ? x + kRoom : x - kRoom - boxWidth, boxWidth, width);
             ctx.set_fill_style(colorOf(Role::ControlBackground));
             ctx.fill_rect(BLRect(left, top, boxWidth, font.lineHeight()));
-            drawText(ctx, font, left + kRoom, top, label, Role::ControlText);
+            drawText(ctx, font, left + kRoom, top, shown, Role::ControlText);
         };
         boxed(rangeText(*entry) + (value_ == Value::Cores ? " cores" : ""), 0.0);
-        if (timeAxis_)
+        if (!timeAxis_)
+        {
+            if (const Mark* mark = markAt(xOf(*crosshair_)))
+            {
+                boxed(mark->text, font.lineHeight());
+            }
+            else if (model_->pausedAt(*crosshair_))
+            {
+                boxed("paused", font.lineHeight());
+            }
+        }
+        else
         {
             boxed(durationText(std::chrono::duration_cast<std::chrono::seconds>(middle - model_->from())), plotHeight() + 2.0);
         }
@@ -255,6 +368,30 @@ namespace codetools
             crosshair.text = value;
             crosshair.bounds = points.bounds;
             out.push_back(crosshair);
+        }
+        if (model_ == nullptr || model_->empty())
+        {
+            return;
+        }
+        const float right = bounds().size().width;
+        for (const ProgramUsageModel::Pause& pause : model_->pauses())
+        {
+            const double from = placed(xOf(pause.from), 1.0, right);
+            const double to = pause.to ? placed(xOf(*pause.to), 0.0, right) : right;
+            newui::AutomationItem item;
+            item.kind = "pause";
+            item.text = pause.to ? "over" : "now";
+            item.bounds = newui::Rect(static_cast<float>(from), 0.0f, static_cast<float>(to), plotHeight());
+            out.push_back(item);
+        }
+        for (const Mark& mark : model_->marks())
+        {
+            const float x = static_cast<float>(placed(xOf(mark.at), 1.0, right));
+            newui::AutomationItem item;
+            item.kind = "mark";
+            item.text = mark.text;
+            item.bounds = newui::Rect(x - kMarkSize / 2.0f, plotHeight() - kMarkSize, x + kMarkSize / 2.0f, plotHeight());
+            out.push_back(item);
         }
     }
 }

@@ -103,7 +103,7 @@ private:
         std::string sum;
         std::size_t size = 0;
         std::string stamp;           // the host's
-        std::int64_t time = 0;       // of the file here: with the size, whether it must be read again
+        mutable std::int64_t time = 0;   // of the file here: with the size, whether it must be read again; 0: it must (tellsChanges())
         std::uint64_t base = 0;      // where its bytes are in the "base" file, and 1 more; 0: not kept
     };
     // A file here.
@@ -127,8 +127,8 @@ private:
     void dropConflict(const std::string& path);
     // What was built here is this computer's: it is never sent.
     bool builtHere(const std::string& path) const;
-    bool readHere(const std::string& path, std::string& bytes, Here& here) const;   // false: gone, or it changes
-    Is compare(const std::string& path, const std::optional<Here>& here) const;
+    bool readHere(const std::string& path, std::string& bytes, Here& here) const;   // false: gone, or it changes. here.time: as in Entry
+    Is compare(const std::string& path, const std::optional<Here>& here) const;   // and learns its time
     // Makes the folder a file goes into. False: a link leads elsewhere.
     bool folderFor(const std::string& path);
     // False: said in the notes.

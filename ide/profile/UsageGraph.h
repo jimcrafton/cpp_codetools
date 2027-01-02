@@ -20,6 +20,8 @@ namespace codetools
         static constexpr float kAxisHeight = 18.0f;     // the time axis's strip
         static constexpr float kScaleWidth = 58.0f;     // left of the plot: the top value
         static constexpr float kMarkDistance = 80.0f;   // at least, between two times on it
+        static constexpr float kMarkSize = 8.0f;
+        static constexpr float kMarkReach = 5.0f;       // either side of a mark that the pointer is on it
         static constexpr double kSmallestCores = 1.0;   // the axis goes to this or higher
         static constexpr double kSmallestBytes = 4.0 * (1 << 20);
 
@@ -39,6 +41,9 @@ namespace codetools
         // The pointer is at that time; nullopt: it left.
         newui::Delegate<UsageGraph, std::optional<profile::Clock::time_point>> onPointer;
 
+        // A mark was clicked.
+        newui::Delegate<UsageGraph, const ProgramUsageModel::Mark&> onMarkClicked;
+
         void paint(BLContext& ctx) override;
         void automationItems(std::vector<newui::AutomationItem>& out) const override;
 
@@ -51,6 +56,9 @@ namespace codetools
         float plotHeight() const;
         float plotWidth() const;   // right of kScaleWidth
         double xOf(profile::Clock::time_point time) const;
+        const ProgramUsageModel::Mark* markAt(double x) const;   // the closest within reach; null without one
+        void paintPauses(BLContext& ctx) const;
+        void paintMarks(BLContext& ctx) const;
         void paintAxis(BLContext& ctx) const;
         void paintCrosshair(BLContext& ctx) const;
 

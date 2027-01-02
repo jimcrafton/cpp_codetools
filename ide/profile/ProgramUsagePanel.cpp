@@ -95,6 +95,7 @@ namespace codetools
         addChild(content);
         program_ = need<newui::Label>("usageProgram");
         summary_ = need<newui::Label>("usageSummary");
+        counts_ = need<newui::Label>("usageCounts");
         cores_ = need<newui::Label>("usageCores");
         ofCores_ = need<newui::Label>("usageOfCores");
         memory_ = need<newui::Label>("usageMemory");
@@ -140,6 +141,10 @@ namespace codetools
         connect(graph->onPointer, [this](UsageGraph&, const std::optional<profile::Clock::time_point>& time) {
             cpuGraph_->setCrosshair(time);
             memoryGraph_->setCrosshair(time);
+            return newui::SyncReturn::Handled;
+        });
+        connect(graph->onMarkClicked, [this](UsageGraph&, const ProgramUsageModel::Mark& mark) {
+            onMarkClicked(*this, mark);
             return newui::SyncReturn::Handled;
         });
         return graph;
@@ -188,6 +193,7 @@ namespace codetools
         const std::optional<profile::UsagePoint>& latest = model_->latest();
         program_->setText(model_->state() == ProgramUsageModel::State::None ? "No program" : model_->name());
         summary_->setText(model_->summary());
+        counts_->setText(latest && latest->counts ? countsText(*latest->counts) : std::string());
         cores_->setText(latest ? coresText(latest->cores) : kNothing);
         memory_->setText(latest ? bytesText(latest->privateBytes) : kNothing);
         workingSet_->setText("Peak " + (latest ? bytesText(model_->history().peakPrivateBytes()) : std::string(kNothing)) + ", working set " +

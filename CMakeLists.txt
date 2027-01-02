@@ -569,6 +569,7 @@ add_library(cppbuild STATIC
     src/build/presets.cpp
     src/build/diagnostics.cpp
     src/build/process.cpp
+    src/build/processtree.cpp
     src/build/devenv.cpp
     src/build/directories.cpp
     src/build/backend.cpp
@@ -590,6 +591,7 @@ add_library(cppbuild STATIC
     include/build/presets.h
     include/build/diagnostics.h
     include/build/process.h
+    include/build/processtree.h
     include/build/devenv.h
     include/build/installer.h
     include/build/installerconfig.h
@@ -639,6 +641,7 @@ if(CPPTOOLS_SCRIPTING)
         src/scripting/scriptide.cpp
         src/scripting/scriptmodule.cpp
         src/scripting/scriptproject.cpp
+        src/scripting/scriptusage.cpp
         src/scripting/scriptmoduleinternal.h
         include/scripting/idehosts.h
         include/scripting/scriptconsole.h
@@ -1066,6 +1069,8 @@ add_executable(codetools
     ide/profile/ProgramUsagePanel.cpp
     ide/profile/UsageGraph.cpp
     ide/profile/UsageText.cpp
+    ide/profile/OutputMarks.cpp
+    ide/profile/UsageReport.cpp
     ide/ProjectCreator.cpp
     ide/ProjectTemplates.cpp
     ide/FileSearch.cpp

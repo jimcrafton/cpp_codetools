@@ -1,5 +1,5 @@
 // Debuggee for cppdebug_tests. Tests find lines by the MARK_ comments, so edit freely.
-// Modes (argv[1]): none = compute() and exit 0; spin; loop; crash; throw; dll; reload (loads the DLL twice); env (exit 0 if DEBUG_FIXTURE_ENV is "set here").
+// Modes (argv[1]): none = compute() and exit 0; spin; grow (1 MB each 20 ms, 150 times, and says so); loop; crash; throw; dll; reload (loads the DLL twice); env (exit 0 if DEBUG_FIXTURE_ENV is "set here").
 #include <windows.h>
 
 #include <string>
@@ -25,6 +25,17 @@ int main(int argc, char** argv) {
         for (;;) {
             ::Sleep(10); // MARK_SPIN
         }
+    }
+    if (mode == "grow") {
+        std::vector<std::vector<char>> held;
+        for (int i = 0; i < 150; ++i) {
+            held.emplace_back(1u << 20, 1);
+            if (i % 50 == 0) {
+                ::OutputDebugStringA(("grown to " + std::to_string(held.size()) + " MB\n").c_str());
+            }
+            ::Sleep(20); // MARK_GROW
+        }
+        return 0;
     }
     if (mode == "loop") {
         int total = 0;

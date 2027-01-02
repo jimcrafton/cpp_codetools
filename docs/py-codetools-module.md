@@ -41,6 +41,7 @@ for p in codetools.problems():
 | `edit_diagram(path, operations)` | Changes a `.ctdiagram`; the operations are `diagram_edit`'s |
 | `designer_*` | The design in a Designer tab (below) |
 | `debug_*` | The debugger (below) |
+| `usage_report(points=60)` | CPU and memory of the program started last: now, the peaks and the run in steps (a dict, as the `usage_report` MCP tool gives it) |
 
 `Document`: `path`, `dirty`, `active`, `text`, `lines(start, end)`, `replace(old, new, all=False)`,
 `replace_range(line, column, end_line, end_column, new)`, `save()`, `close(discard=False)`.

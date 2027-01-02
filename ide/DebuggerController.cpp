@@ -130,8 +130,10 @@ namespace codetools
             current_ = report.current;
             showLocation(report.selected.line > 0 ? report.selected : report.current);
             refreshMarks();
+            followProgram(report);
             if (report.newStop)
             {
+                stopKind_ = report.stop.kind;
                 scripting::DebugStop stop;
                 stop.reason = stopReason(report.stop);
                 stop.file = report.current.file.u8string();
@@ -302,6 +304,27 @@ namespace codetools
     {
         report(what, result);
         shownState_ = result.ok ? dbg::SessionState::Launching : shownState_;   // one that fails at once has an end too
+    }
+
+    void DebuggerController::followProgram(const DebugController::Report& report)
+    {
+        if (program_ && report.processId != program_)
+        {
+            program_.reset();
+            onProgramEnded(*this);
+        }
+        if (!program_ && report.processId)
+        {
+            program_ = report.processId;
+            programPaused_ = false;
+            onProgramStarted(*this, *program_);
+        }
+        const bool pausedNow = report.state == dbg::SessionState::Paused;
+        if (program_ && programPaused_ && !pausedNow)
+        {
+            onProgramRuns(*this);
+        }
+        programPaused_ = pausedNow;
     }
 
     void DebuggerController::sayWhyItEnded()
