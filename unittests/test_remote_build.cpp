@@ -519,6 +519,9 @@ TEST(HostDebuggers, TheBestOneOrTheUsersOwn) {
     };
     EXPECT_EQ(program({other, gdb, lldb20}), "lldb /usr/bin/lldb-dap-20");
     EXPECT_EQ(program({lldb20, lldb23}), "lldb /opt/lldb-dap");
+    EXPECT_EQ(program({{"lldb-dap", "/Xcode.app/lldb-dap", "  LLVM version 21.0.0"}}), "lldb /Xcode.app/lldb-dap");
+    EXPECT_TRUE(debugsInTerminal({"Linux"}));
+    EXPECT_FALSE(debugsInTerminal({"Darwin"}));
     EXPECT_EQ(program({lldb18, gdb}), "gdb /usr/bin/gdb") << "that lldb-dap is too old";
     EXPECT_EQ(program({lldb18, lldb20}), "lldb /usr/bin/lldb-dap-20");
     EXPECT_EQ(program({fedora}), "gdb /usr/bin/gdb");

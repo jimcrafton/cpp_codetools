@@ -154,6 +154,10 @@ std::optional<HostDebugger> chooseDebugger(const std::vector<HostTool>& tools, c
     return debugger;
 }
 
+bool debugsInTerminal(const HostInfo& host) {
+    return host.system != "Darwin";
+}
+
 std::unique_ptr<dbg::DapSession> debugSession(std::shared_ptr<Agent> agent, const HostDebugger& debugger, const std::string& cwd, const std::optional<PathMap>& map,
                                               std::shared_ptr<dbg::ProgramTerminal> terminal) {
     HostProcessOptions process;

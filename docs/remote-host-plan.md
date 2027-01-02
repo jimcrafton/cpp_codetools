@@ -475,7 +475,11 @@ and 20 deletions; 6a to 6d first, git on the host (6e) after them.
 `agent_tests` pass on a Mac with macOS 26.7 (watching is by looking every few seconds there, and `contains()` knows only the process group). Since
 then the build makes `<bin>/agents/codetools_agent-macos-arm64` (`cmake/agent.cmake`) where it finds zig, which `tools/zig/requirements.txt` pins and explains;
 the target `agent_tests_mac` makes the tests, to be copied to a Mac and run there. The IDE connects to one.
-Not tried: building, running and debugging there. Xcode's `lldb-dap` isn't on the PATH, so it isn't found: Options, Remote Hosts, Debuggers names it.
+Building and running there work (2027-01-01). Xcode's `lldb-dap` isn't on the PATH: the agent asks `xcode-select -p`. F5 with the Terminal panel failed there
+("Failed to attach to the target process") with developer mode on. Likely cause: lldb-dap attaches to a copy of itself, and Xcode's has no
+`get-task-allow`. So F5 on a Mac doesn't use the Terminal panel (`debugsInTerminal`); with that, F5 stops at a breakpoint
+and shows the variables (macOS 26.7, Xcode 26.6, 2027-01-01). Not tried: gdb or another LLVM's `lldb-dap` there, core dumps, the editors' headers.
+Developer mode must be on (`sudo DevToolsSecurity -enable`): over ssh nobody can answer macOS's question.
 
 ## Security (extends `ide-mcp-security.md`)
 

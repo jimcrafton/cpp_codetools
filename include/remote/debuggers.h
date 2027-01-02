@@ -1,6 +1,7 @@
 // The debugger for a program on a host: which one, and dbg::DapSession over it (docs/remote-host-plan.md, RH-4).
 #pragma once
 
+#include "remote/host.h"
 #include "remote/process.h"
 
 #include <dbg/dapsession.h>
@@ -35,6 +36,9 @@ struct HostDebugger {
 std::string debuggerSetting(const std::string& setting, const std::string& host);
 // wanted: debuggerSetting(), taken whatever its version is. Else lldb-dap, the newest that will do, else gdb. nullopt: none, and what to install.
 std::optional<HostDebugger> chooseDebugger(const std::vector<HostTool>& tools, const std::string& wanted, std::string& error);
+
+// Not on a Mac: lldb-dap starts a copy of itself in the terminal and attaches to it, and macOS refuses that for Xcode's (no get-task-allow).
+bool debugsInTerminal(const HostInfo& host);
 
 // terminal: where the program runs; nullptr: it has none, and gets no input.
 // map: the project, for a program built there. nullopt: one built here, whose debug information has this computer's file names.

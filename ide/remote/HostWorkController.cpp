@@ -214,6 +214,11 @@ namespace codetools
         using Settings = CodeToolsVsix::Settings;
         const std::string wanted = wantedDebugger(host);
         program.inTerminal = Settings::instance().getBool(Settings::kRemoteInTerminal);
+        if (program.inTerminal && program.debug && !remote::debugsInTerminal(hosts_->info()))
+        {
+            program.inTerminal = false;
+            OutputController::append("run: macOS doesn't let lldb-dap debug in the Terminal panel: what " + name + " prints is in the Debug console, and it gets no input");
+        }
         if (program.inTerminal && program.debug)
         {
             program.env.emplace("TERM", "xterm-256color");   // the agent gives it to what it starts itself
