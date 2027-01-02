@@ -50,6 +50,12 @@ private:
     dbg::DapReader reader_;
 };
 
+constexpr const char* kHostsOwn = "lldb-own";
+
+std::vector<std::string> debuggers() {
+    return otherHost() ? std::vector<std::string>{kHostsOwn} : std::vector<std::string>{"lldb-23", "lldb-20", "gdb"};
+}
+
 class RemoteDebug : public testing::TestWithParam<std::string> {
 protected:
     // One host and one compiled program for all of them.
@@ -59,14 +65,21 @@ protected:
         }
         home_ = new Home();
         host_ = new Connected(wslHost(), home_->folder());
-        std::ifstream in(DAP_FIXTURES "/target.cpp", std::ios::binary);
-        const std::string source = wsl("wslpath -u '" + std::filesystem::path(DAP_FIXTURES).generic_string() + "'");
         // The same folder each time, for the recordings.
-        wsl("mkdir -p " + std::string(kFolder) + " && cd " + kFolder + " && cp '" + source + "/target.cpp' . && c++ -g -O0 -pthread -o target target.cpp && cp target 'a copy'");
-        built_ = wsl("test -x " + std::string(kFolder) + "/target && echo yes") == "yes";
-        wsl("cd " + std::string(kFolder) + " && sh '" + source + "/make_cores.sh'");
+        wsl("mkdir -p " + folder());
+        copyThere(DAP_FIXTURES "/target.cpp", folder() + "/target.cpp");
+        wsl("cd " + folder() + " && c++ -g -O0 -pthread -o target target.cpp && cp target 'a copy'");
+        built_ = wsl("test -x " + folder() + "/target && echo yes") == "yes";
+        if (!onMac()) {
+            copyThere(DAP_FIXTURES "/make_cores.sh", folder() + "/make_cores.sh");
+            copyThere(DAP_FIXTURES "/many.cpp", folder() + "/many.cpp");
+            wsl("cd " + folder() + " && sh ./make_cores.sh");
+        }
     }
     static void TearDownTestSuite() {
+        if (otherHost()) {
+            wsl("rm -rf " + folder());
+        }
         delete host_;
         delete home_;
         host_ = nullptr;
@@ -78,7 +91,7 @@ protected:
         if (!built_) {
             GTEST_SKIP() << "no C++ compiler in WSL";
         }
-        program_.folder = kFolder;
+        program_.folder = folder();
         program_.gdb = GetParam() == "gdb";
         if (program_.gdb) {
             arguments_ = {"gdb", "-q", "-i", "dap"};
@@ -87,27 +100,34 @@ protected:
             }
             return;
         }
+        if (GetParam() == kHostsOwn) {
+            arguments_ = {wsl("xcrun --find lldb-dap 2>/dev/null || command -v lldb-dap")};
+            if (arguments_[0].empty()) {
+                GTEST_SKIP() << "no lldb-dap there";
+            }
+            return;
+        }
         const std::string version = GetParam().substr(5);
-        const std::string folder = wsl("printf %s ~/.cache/codetools-tests/lldb/" + version + "/usr/lib");
-        if (wsl("test -x " + folder + "/llvm-" + version + "/bin/lldb-dap && echo yes") != "yes") {
+        const std::string unpacked = wsl("printf %s ~/.cache/codetools-tests/lldb/" + version + "/usr/lib");
+        if (wsl("test -x " + unpacked + "/llvm-" + version + "/bin/lldb-dap && echo yes") != "yes") {
             GTEST_SKIP() << "no lldb-dap " << version << ": unittests/fixtures/dap/get_lldb.sh";
         }
-        arguments_ = {folder + "/llvm-" + version + "/bin/lldb-dap"};
-        environment_ = {{"LD_LIBRARY_PATH", folder + "/x86_64-linux-gnu:" + folder + "/llvm-" + version + "/lib"},
-            {"PYTHONPATH", folder + "/python3/dist-packages:" + folder + "/llvm-" + version + "/lib/python3/dist-packages"}};
+        arguments_ = {unpacked + "/llvm-" + version + "/bin/lldb-dap"};
+        environment_ = {{"LD_LIBRARY_PATH", unpacked + "/x86_64-linux-gnu:" + unpacked + "/llvm-" + version + "/lib"},
+            {"PYTHONPATH", unpacked + "/python3/dist-packages:" + unpacked + "/llvm-" + version + "/lib/python3/dist-packages"}};
     }
     DapSession::Options options(const std::string& recordAs = {}) {
         DapSession::Options out;
         out.adapter = program_.gdb ? DapSession::Adapter::Gdb : DapSession::Adapter::Lldb;
         std::shared_ptr<std::ofstream> file;
-        const char* folder = std::getenv("CODETOOLS_DAP_RECORD");
-        if (folder != nullptr && !recordAs.empty()) {
-            file = std::make_shared<std::ofstream>(std::filesystem::path(folder) / (GetParam() + "-" + recordAs + ".txt"), std::ios::binary);
+        const char* records = std::getenv("CODETOOLS_DAP_RECORD");
+        if (records != nullptr && !recordAs.empty()) {
+            file = std::make_shared<std::ofstream>(std::filesystem::path(records) / (GetParam() + "-" + recordAs + ".txt"), std::ios::binary);
         }
         out.connect = [this, file]() -> std::unique_ptr<DapPipe> {
             HostProcessOptions process;
             process.args = arguments_;
-            process.cwd = kFolder;
+            process.cwd = folder();
             process.env = environment_;
             auto pipe = std::make_unique<AgentPipe>(std::shared_ptr<Agent>(std::shared_ptr<Agent>(), &host_->agent), process);
             if (file) {
@@ -119,7 +139,10 @@ protected:
     }
     static std::string running(const std::string& what) { return wsl("pgrep -f '" + what + "' | grep -v $$"); }
 
-    static constexpr const char* kFolder = "/tmp/codetools-dap";
+    static const std::string& folder() {
+        static const std::string path = onMac() ? "/private/tmp/codetools-dap" : "/tmp/codetools-dap";
+        return path;
+    }
     static inline Home* home_ = nullptr;
     static inline Connected* host_ = nullptr;
     static inline bool built_ = false;
@@ -136,10 +159,13 @@ std::string nameOf(const testing::TestParamInfo<std::string>& info) {
 
 } // namespace
 
-INSTANTIATE_TEST_SUITE_P(Debuggers, RemoteDebug, testing::Values("lldb-23", "lldb-20", "gdb"), nameOf);
+INSTANTIATE_TEST_SUITE_P(Debuggers, RemoteDebug, testing::ValuesIn(debuggers()), nameOf);
 
 TEST_P(RemoteDebug, Scenarios) {
     for (const auto& [name, scenario] : all()) {
+        if (onMac() && name.find("Core") != std::string::npos) {
+            continue;   // no core dumps there
+        }
         SCOPED_TRACE(name);
         DapSession session(options(name));
         scenario(session, program_);
@@ -151,9 +177,10 @@ TEST_P(RemoteDebug, Scenarios) {
 }
 
 TEST_P(RemoteDebug, ACoresCrashedThreadIsShownFirst) {
+    NOT_ON_A_MAC("no core dumps");
     DapSession session(options());
     LaunchOptions launch;
-    launch.core = std::string(kFolder) + "/many core";
+    launch.core = folder() + "/many core";
     ASSERT_TRUE(session.launch(launch).ok);
     const Snapshot s = session.waitForStop();
     ASSERT_EQ(s.state, SessionState::Paused) << say(s);
@@ -206,17 +233,18 @@ TEST_P(RemoteDebug, ItBreaksIntoARunningProgramAndChangesIt) {
 
 TEST_P(RemoteDebug, ItAttachesAndLetsGo) {
     // One that any program may debug: Ubuntu allows only a parent.
-    const std::string make = std::string("cd ") + kFolder + " && printf '%s\\n' '#include <sys/prctl.h>' '#include <unistd.h>' " +
-        "'int main(void) { prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0); for (int i = 0; i < 6000; ++i) { usleep(10000); } }' > open.c && cc -g -o open open.c && echo yes";
+    const std::string make = std::string("cd ") + folder() + " && printf '%s\\n' " + (onMac() ? "" : "'#include <sys/prctl.h>' ") + "'#include <unistd.h>' " +
+        "'int main(void) { " + (onMac() ? "" : "prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0); ") + "for (int i = 0; i < 6000; ++i) { usleep(10000); } }' > open.c && cc -g -o open open.c && echo yes";
     ASSERT_EQ(wsl(make), "yes");
-    // Each lives as long as its wsl.exe.
+    // Each lives as long as its wsl.exe or ssh.exe.
     struct Other {
         std::uint32_t pid = 0;
         build::Process process;
     };
     const auto start = [](Other& other, const std::string& program) {
         build::ProcessOptions run;
-        run.args = {"wsl.exe", "--exec", "sh", "-c", "echo $$; exec " + std::string(kFolder) + "/" + program};
+        run.args = wslHost().run("echo $$; exec " + folder() + "/" + program, false);
+        run.env = build::currentEnvironment();
         std::promise<std::uint32_t> said;
         std::string error;
         ASSERT_TRUE(other.process.start(run, [&said](const std::string& line) { said.set_value(static_cast<std::uint32_t>(std::stoul(line))); }, [](int) {}, error)) << error;
@@ -238,7 +266,7 @@ TEST_P(RemoteDebug, ItAttachesAndLetsGo) {
     EXPECT_EQ(wsl("kill -0 " + std::to_string(pid) + " && echo lives"), "lives");
     wsl("kill " + std::to_string(pid));
 
-    if (wsl("cat /proc/sys/kernel/yama/ptrace_scope") == "1") {
+    if (!onMac() && wsl("cat /proc/sys/kernel/yama/ptrace_scope") == "1") {
         Other closed;
         start(closed, "target spin");
         ASSERT_TRUE(session.attach(closed.pid).ok);
@@ -265,7 +293,8 @@ TEST_P(RemoteDebug, ADebuggerThatIsMissingOrDiesSaysSo) {
     EXPECT_FALSE(s.error.empty());
     arguments_ = real;
     begin(session, program_, "");
-    wsl(program_.gdb ? "pkill -9 -f 'gdb -q -i [d]ap'" : "pkill -9 -f '/codetools-tests/.*/[l]ldb-dap'");
+    wsl(GetParam() == kHostsOwn ? "for p in $(pgrep -f '" + home_->folder() + "/.codetools/[a]gent'); do pkill -9 -P $p; done"   // only what our agent runs
+        : program_.gdb ? "pkill -9 -f 'gdb -q -i [d]ap'" : "pkill -9 -f '/codetools-tests/.*/[l]ldb-dap'");
     for (int i = 0; i < 100 && session.snapshot().state == SessionState::Paused; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
@@ -278,14 +307,15 @@ TEST_P(RemoteDebug, ADebuggerThatIsMissingOrDiesSaysSo) {
 class RemoteDebugTerminal : public RemoteDebug {
 protected:
     void SetUp() override {
+        NOT_ON_A_MAC("Xcode's lldb-dap can't debug in a terminal (debugsInTerminal)");
         RemoteDebug::SetUp();
         if (IsSkipped() || HasFatalFailure()) {
             return;
         }
-        const std::string source = wsl("wslpath -u '" + std::filesystem::path(DAP_FIXTURES).generic_string() + "'");
-        ASSERT_EQ(wsl("cd " + std::string(kFolder) + " && cp '" + source + "/asks.cpp' . && { test asks -nt asks.cpp || c++ -g -O0 -o asks asks.cpp; } && echo yes"), "yes");
-        launch_.exe = std::string(kFolder) + "/asks";
-        launch_.cwd = kFolder;
+        copyThere(DAP_FIXTURES "/asks.cpp", folder() + "/asks.cpp");
+        ASSERT_EQ(wsl("cd " + folder() + " && { test asks -nt asks.cpp || c++ -g -O0 -o asks asks.cpp; } && echo yes"), "yes");
+        launch_.exe = folder() + "/asks";
+        launch_.cwd = folder();
         for (const auto& [name, value] : environment_) {
             launch_.environment.push_back(name + "=" + value);
         }
@@ -323,7 +353,7 @@ protected:
     std::uint32_t hello_ = 0;
 };
 
-INSTANTIATE_TEST_SUITE_P(Debuggers, RemoteDebugTerminal, testing::Values("lldb-23", "lldb-20", "gdb"), nameOf);
+INSTANTIATE_TEST_SUITE_P(Debuggers, RemoteDebugTerminal, testing::ValuesIn(debuggers()), nameOf);
 
 TEST_P(RemoteDebugTerminal, TheProgramIsTypedTo) {
     Screen screen(host_->agent);
@@ -370,7 +400,7 @@ TEST_P(RemoteDebugTerminal, StoppingTheDebuggerOrClosingTheTerminalLeavesNothing
         session.terminate();
         EXPECT_TRUE(screen.end().has_value());
         EXPECT_FALSE(screen.terminal->running());
-        EXPECT_EQ(running("^" + std::string(kFolder) + "/[a]sks"), "");
+        EXPECT_EQ(running("^" + folder() + "/[a]sks"), "");
     }
     Screen screen(host_->agent);
     DapSession session(with(screen));
@@ -379,7 +409,7 @@ TEST_P(RemoteDebugTerminal, StoppingTheDebuggerOrClosingTheTerminalLeavesNothing
     EXPECT_EQ(screen.end().value_or(0), build::Process::kKilledExitCode);
     const Snapshot s = stop(session);
     EXPECT_EQ(s.state, SessionState::Exited) << say(s);
-    EXPECT_EQ(running("^" + std::string(kFolder) + "/[a]sks"), "");
+    EXPECT_EQ(running("^" + folder() + "/[a]sks"), "");
 }
 
 TEST_P(RemoteDebugTerminal, WithoutATerminalToBeHadTheLaunchFails) {
@@ -395,7 +425,7 @@ TEST_P(RemoteDebugTerminal, WithoutATerminalToBeHadTheLaunchFails) {
 TEST_P(RemoteDebugTerminal, AProgramThatCanNotStartEndsTheTerminalToo) {
     Screen screen(host_->agent);
     DapSession session(with(screen));
-    launch_.exe = std::string(kFolder) + "/nosuch";
+    launch_.exe = folder() + "/nosuch";
     ASSERT_TRUE(session.launch(launch_).ok);
     const Snapshot s = session.waitForStop();
     EXPECT_EQ(s.state, SessionState::Exited);
@@ -405,6 +435,7 @@ TEST_P(RemoteDebugTerminal, AProgramThatCanNotStartEndsTheTerminalToo) {
 
 // The pipe to a debugger on this computer: wsl.exe is one, as far as it knows.
 TEST_P(RemoteDebug, OnALocalPipe) {
+    NOT_ON_A_MAC("the pipe here is wsl.exe");
     DapSession::Options local = options();
     local.connect = [this]() -> std::unique_ptr<DapPipe> {
         build::ProcessOptions process;

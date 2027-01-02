@@ -83,6 +83,8 @@ namespace CodeToolsVsix
         static constexpr Def kRemoteCopies{ "CodeTools.remote.copies", "" };
         // The debugger on a host, by the host's name: remote/debuggers.h. A host that isn't in it: the best one it has.
         static constexpr Def kRemoteDebuggers{ "CodeTools.remote.debuggers", "" };
+        // Folders on a host where its tools are looked for first, by the host's name: remote/debuggers.h, toolFolders(). Only ever from here.
+        static constexpr Def kRemoteToolFolders{ "CodeTools.remote.toolFolders", "" };
         // A program on a host runs in the Terminal panel, where it can be typed to; false: its output goes to Output, without input.
         static constexpr Def kRemoteInTerminal{ "CodeTools.remote.programsInTerminal", "true" };
         // A program run on a host without the debugger may leave a core dump when it crashes.

@@ -218,6 +218,10 @@ namespace codetools
             textOption(S::kRemoteCopies, "Remote Hosts", "Copies of host folders",
                        "Where File > Open Folder on Host keeps its copies on this computer. Empty: %LOCALAPPDATA%\\codetools\\hosts. "
                        "Applies to folders you open from now on."),
+            textOption(S::kRemoteToolFolders, "Remote Hosts", "Tool folders on hosts",
+                       "Where a host has CMake, Ninja, git, compilers and debuggers, when codetools doesn't find them or finds the wrong ones: "
+                       "Mac = /opt/homebrew/bin:/usr/local/bin; Dev box = /opt/cmake-4/bin. They are looked in first, then the PATH of your login shell "
+                       "there. Applies from the next connection."),
             textOption(S::kRemoteDebuggers, "Remote Hosts", "Debuggers",
                        "The debugger on a host, when you want another than the one codetools picks: Dev box = gdb; Ubuntu = /opt/llvm/bin/lldb-dap. "
                        "Otherwise lldb-dap 20 or later, else gdb 14 or later."),

@@ -165,7 +165,7 @@ inline void inspects(DapSession& session, const Program& program) {
     EXPECT_EQ(code.size(), 3u);
     std::vector<RegisterValue> registers;
     ASSERT_TRUE(session.registers(registers).ok);
-    const auto rip = std::find_if(registers.begin(), registers.end(), [](const RegisterValue& r) { return r.name == "rip"; });
+    const auto rip = std::find_if(registers.begin(), registers.end(), [](const RegisterValue& r) { return r.name == "rip" || r.name == "pc"; });
     ASSERT_NE(rip, registers.end());
     EXPECT_EQ(rip->value, s.stack[0].ip);
     std::vector<ModuleInfo> modules;

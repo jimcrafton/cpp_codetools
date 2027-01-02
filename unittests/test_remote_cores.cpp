@@ -32,6 +32,7 @@ const HostCore* named(const std::vector<HostCore>& all, const std::string& name)
 
 TEST(RemoteCores, FindsThemByWhatIsInThem) {
     NEEDS_AGENT();
+    NOT_ON_A_MAC("no core dumps");
     Home home;
     Connected host(wslHost(), home.folder());
     ASSERT_TRUE(host.started()) << host.problem;
@@ -78,6 +79,7 @@ TEST(RemoteCores, SaysHowToUnpackSystemds) {
 
 TEST(RemoteCores, AProgramMayLeaveOne) {
     NEEDS_AGENT();
+    NOT_ON_A_MAC("no core dumps");
     Home home;
     Connected host(wslHost(), home.folder());
     ASSERT_TRUE(host.started()) << host.problem;

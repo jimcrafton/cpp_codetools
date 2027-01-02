@@ -180,7 +180,7 @@ TEST_F(RemotePush, OnlyWhatDiffersIsSentAndDeletesAndRenamesFollow) {
     PushResult result = push();
     ASSERT_EQ(result.error, "");
     EXPECT_EQ(result.sent.size(), 5u);
-    EXPECT_EQ(there("cat main.cpp src/deep/a.h && ./run.sh && find . -type f | wc -l"), "oneahi\n5");
+    EXPECT_EQ(there("cat main.cpp src/deep/a.h && ./run.sh && find . -type f | wc -l | tr -d ' '"), "oneahi\n5");
     EXPECT_EQ(there("test -x main.cpp || echo plain"), "plain");
 
     result = push();
@@ -289,7 +289,7 @@ TEST_F(RemotePush, AStoppedPushIsFinishedByTheNextOne) {
     PushResult result = push();
     EXPECT_EQ(result.error, "");
     EXPECT_LT(result.sent.size(), 40u);
-    EXPECT_EQ(there("ls | wc -l && cat f0"), "40\nedited");
+    EXPECT_EQ(there("ls | wc -l | tr -d ' ' && cat f0"), "40\nedited");
 
     // And when the connection goes.
     local_.write("f1", "edited");
@@ -364,6 +364,7 @@ TEST_F(RemotePush, AProgramOnTheHostIsUsedLikeOneHere) {
 
 // "a bob program built here runs on the host": bobc on Windows makes it, with a module, and nothing is built there.
 TEST_F(RemotePush, ABobProgramBuiltHereRunsThere) {
+    NOT_ON_A_MAC("bobc here builds for Linux only");
     const fs::path root = fs::path(BOB_TEST_ROOT) / "out" / "build";
     if (!fs::exists(root / "x64-release" / "bin" / "bobc.exe") || !fs::exists(root / "linux-release" / "lib" / "libbobrt.a")) {
         GTEST_SKIP() << "no built bobc with its runtime for Linux under " << BOB_TEST_ROOT;
@@ -420,6 +421,7 @@ TEST(RemoteSums, AFileWrittenTwiceAtOnceIsReadTwice) {
 
 TEST(RemoteElf, SaysWhatAProgramNeeds) {
     NEEDS_AGENT();
+    NOT_ON_A_MAC("its programs are no ELF files");
     const fs::path agent = fs::path(AGENT_PROGRAMS) / "codetools_agent-linux-x86_64";
     const std::optional<Program> own = readProgram(agent);
     ASSERT_TRUE(own);

@@ -144,6 +144,25 @@ std::string debuggerSetting(const std::string& setting, const std::string& host)
     return {};
 }
 
+std::vector<std::string> toolFolders(const std::string& setting, const std::string& host, std::vector<std::string>& problems) {
+    const std::string all = debuggerSetting(setting, host);
+    std::vector<std::string> folders;
+    for (std::size_t at = 0; at <= all.size();) {
+        const std::size_t end = all.find(':', at);
+        const std::string folder = trim(all.substr(at, end == std::string::npos ? end : end - at));
+        at = end == std::string::npos ? all.size() + 1 : end + 1;
+        if (folder.empty()) {
+            continue;
+        }
+        if (folder[0] == '/') {
+            folders.push_back(folder);
+        } else {
+            problems.push_back("\"" + folder + "\" is no folder on " + host + ": write its full path, such as /opt/homebrew/bin");
+        }
+    }
+    return folders;
+}
+
 std::optional<HostDebugger> chooseDebugger(const std::vector<HostTool>& tools, const std::string& wanted, std::string& error) {
     if (!wanted.empty()) {
         return asWanted(tools, wanted, error);

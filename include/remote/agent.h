@@ -39,6 +39,7 @@ public:
         std::vector<std::string> args;    // HostConnection::run(script())
         build::Environment env;
         std::filesystem::path programs;   // the folder with codetools_agent-linux-x86_64 and the others
+        std::vector<std::string> toolFolders;   // on the host: before the PATH there, for all it finds and runs
     };
     // A job's messages; its last one is "end". On a worker thread. True: done with the data (Link::OnMessage).
     using OnMessage = std::function<bool(Message& message)>;

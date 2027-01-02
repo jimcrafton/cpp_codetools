@@ -22,7 +22,8 @@ constexpr std::size_t kMaxErrorLine = 4096;
 
 std::string Agent::script() {
     // `read` takes one character at a time from a pipe: what comes after its line stays for whoever is next.
-    // Temporary name, size check, then renamed: a half program never gets the name. In a subshell for umask.
+    // The program is read with dd, each time no more than what is left: macOS's `head -c` also takes what comes after it.
+    // Temporary name, then renamed: a half program never gets the name. In a subshell for umask and exit.
     return probeScript() + R"sh(
 while read -r verb id size; do
     d="$HOME/.codetools/agent/$id"; f="$d/codetools_agent"; new="$d/new.$$"
@@ -30,7 +31,15 @@ while read -r verb id size; do
     have)
         if [ -x "$f" ]; then echo codetools-program-here; else echo codetools-program-missing; fi;;
     install)
-        if ( umask 077 && mkdir -p "$d" && head -c "$size" > "$new" && [ "$(wc -c < "$new" | tr -d ' ')" = "$size" ] && chmod 700 "$new" && mv -f "$new" "$f" )
+        if ( umask 077 && mkdir -p "$d" && : > "$new" || exit 1
+            have=0
+            while [ "$have" -lt "$size" ]; do
+                dd bs="$((size - have))" count=1 2>/dev/null >> "$new" || exit 1
+                now=$(wc -c < "$new" | tr -d ' ')
+                [ "$now" -gt "$have" ] || exit 1
+                have=$now
+            done
+            chmod 700 "$new" && mv -f "$new" "$f" )
         then echo codetools-program-here; else rm -f "$new"; echo codetools-program-failed; fi;;
     start)
         exec "$f" --stdio;;
@@ -192,6 +201,13 @@ void Agent::line(const std::string& text) {
     } else if (phase == Phase::Starting && text == Link::kMarker) {
         link_ = std::make_unique<Link>([this](const char* data, std::size_t size) { return process_.write(std::string(data, size)); },
                                        [this](Message& message) { return this->message(message); });
+        if (!options_.toolFolders.empty()) {   // before any job
+            std::string folders;
+            for (const std::string& folder : options_.toolFolders) {
+                folders += (folders.empty() ? "" : ",") + mcp::jsonQuote(folder);
+            }
+            link_->send(0, "path", "{\"folders\":[" + folders + "]}");
+        }
         {
             std::lock_guard<std::mutex> lock(mutex_);
             phase_ = Phase::Ready;
@@ -233,7 +249,7 @@ void Agent::work() {
     lock.unlock();
     if (missing) {
         process_.write("install " + id_ + " " + std::to_string(program_.size()) + "\n");
-        process_.write(program_);   // line() starts it once it is there: a `head` that reads ahead would swallow the next line
+        process_.write(program_);   // line() starts it once it is there
     } else {
         process_.write("start " + id_ + "\n");
     }

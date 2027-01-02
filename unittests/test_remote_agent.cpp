@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -104,7 +105,7 @@ TEST(RemoteAgent, ItIsPutThereOnceAndOnlyWhenToldTo) {
         ASSERT_TRUE(refused.wait([&]() { return refused.probed || refused.closed > 0; }));
         EXPECT_TRUE(refused.probed) << refused.problem;
         EXPECT_TRUE(refused.missing);
-        EXPECT_EQ(refused.system, "Linux");
+        EXPECT_EQ(refused.system, hostSystem());
     }
     EXPECT_EQ(wsl("ls -A " + home.folder()), "") << "nothing without a yes";
     {
@@ -112,7 +113,7 @@ TEST(RemoteAgent, ItIsPutThereOnceAndOnlyWhenToldTo) {
         ASSERT_TRUE(first.started()) << first.problem;
         EXPECT_TRUE(first.missing);
     }
-    EXPECT_EQ(wsl("cd " + home.folder() + "/.codetools/agent && ls | wc -l && ls * && stat -c %a */codetools_agent"), "1\ncodetools_agent\n700");
+    EXPECT_EQ(wsl("cd " + home.folder() + "/.codetools/agent && ls | wc -l | tr -d ' ' && ls * && { stat -c %a */codetools_agent 2>/dev/null || stat -f %Lp */codetools_agent; }"), "1\ncodetools_agent\n700");
     Connected second(wslHost(), home.folder());
     ASSERT_TRUE(second.started()) << second.problem;
     EXPECT_FALSE(second.missing);
@@ -121,12 +122,41 @@ TEST(RemoteAgent, ItIsPutThereOnceAndOnlyWhenToldTo) {
     EXPECT_EQ(second.problem, "");
 }
 
+// What comes right behind the program isn't taken with it, as macOS's `head -c` did; and what is cut off gets no name.
+TEST(RemoteAgent, PuttingItThereReadsNoFurther) {
+    NEEDS_AGENT();
+    const Home home;
+    const auto answers = [&home](const std::string& input) {
+        std::string out;
+        std::string error;
+        build::ProcessOptions options;
+        options.args = wslHost().run("export HOME=" + shellQuote(home.folder()) + "; " + Agent::script(), false);
+        options.env = build::currentEnvironment();
+        options.input = true;
+        options.rawOutput = [&out](const char* data, std::size_t size) { out.append(data, size); };
+        build::Process process;
+        EXPECT_TRUE(process.start(options, {}, [](int) {}, error)) << error;
+        process.write(input);
+        process.closeInput();
+        process.wait();
+        return out.substr(out.find("codetools-host-end") + 19);
+    };
+    for (const std::size_t size : {std::size_t{1}, std::size_t{4096}, std::size_t{300001}}) {
+        const std::string id = "size" + std::to_string(size);
+        EXPECT_EQ(answers("install " + id + " " + std::to_string(size) + "\n" + std::string(size, 'x') + "have " + id + "\nhave other\n"),
+                  "codetools-program-here\ncodetools-program-here\ncodetools-program-missing\n");
+        EXPECT_EQ(wsl("wc -c < " + home.folder() + "/.codetools/agent/" + id + "/codetools_agent | tr -d ' '"), std::to_string(size));
+    }
+    EXPECT_EQ(answers("install cut 5000\n" + std::string(4999, 'x')), "codetools-program-failed\n");
+    EXPECT_EQ(wsl("ls -A " + home.folder() + "/.codetools/agent/cut"), "");
+}
+
 TEST(RemoteAgent, WithoutAProgramForTheHostItSaysSo) {
     NEEDS_AGENT();
     Connected none(wslHost(), "", std::filesystem::temp_directory_path() / "no-such-folder-here");
     ASSERT_TRUE(none.wait([&]() { return none.closed > 0; }));
     EXPECT_FALSE(none.probed);
-    EXPECT_NE(none.problem.find("no helper program for Linux x86_64"), std::string::npos) << none.problem;
+    EXPECT_NE(none.problem.find("no helper program for " + hostSystem() + " " + hostMachine()), std::string::npos) << none.problem;
 }
 
 TEST(RemoteAgent, AProgramThatIsNoAgentIsAnError) {
@@ -134,7 +164,7 @@ TEST(RemoteAgent, AProgramThatIsNoAgentIsAnError) {
     const Home home;
     const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("codetools_noagent_" + std::to_string(::GetCurrentProcessId()));
     std::filesystem::create_directories(folder);
-    std::ofstream(folder / "codetools_agent-linux-x86_64", std::ios::binary) << "#!/bin/sh\necho hello\necho sorry >&2\nexit 4\n";
+    std::ofstream(folder / hostProgram(), std::ios::binary) << "#!/bin/sh\necho hello\necho sorry >&2\nexit 4\n";
     {
         Connected wrong(wslHost(), home.folder(), folder);
         ASSERT_TRUE(wrong.wait([&]() { return wrong.closed > 0; }));
@@ -157,6 +187,25 @@ TEST(RemoteAgent, ItListsTheHostsTools) {
         cmake = cmake || (tool.rfind("cmake|/", 0) == 0 && tool.find("cmake version ") != std::string::npos);
     }
     EXPECT_TRUE(cmake) << (ran.tools.empty() ? "none" : ran.tools.front());
+}
+
+// Options > Remote Hosts > Tool folders on hosts
+TEST(RemoteAgent, TheUsersToolFoldersComeFirst) {
+    NEEDS_AGENT();
+    const Home home;
+    const std::string folder = home.folder() + "/my tools";
+    wsl("mkdir '" + folder + "' && cd '" + folder + "' && printf '#!/bin/sh\\necho cmake version 99.5\\n' > cmake && chmod +x cmake");
+    Connected host(wslHost(), home.folder(), AGENT_PROGRAMS, true, {"/no/such/folder", folder});
+    ASSERT_TRUE(host.started()) << host.problem;
+    Ran tools;
+    ASSERT_NE(host.agent.open("tools", "{}", tools.handler()), 0u);
+    ASSERT_TRUE(tools.end());
+    EXPECT_NE(std::find(tools.tools.begin(), tools.tools.end(), "cmake|" + folder + "/cmake|cmake version 99.5"), tools.tools.end());
+    EXPECT_GT(tools.tools.size(), 1u) << "the rest is still found";
+    Ran ran;
+    ASSERT_NE(host.agent.open("process", request("command -v cmake; command -v ls"), ran.handler()), 0u);
+    ASSERT_TRUE(ran.end());
+    EXPECT_EQ(ran.streams["out"].rfind(folder + "/cmake\n/", 0), 0u) << ran.streams["out"];
 }
 
 TEST(RemoteAgent, ItRunsPrograms) {
@@ -223,7 +272,8 @@ void closingLeavesNothing(const HostConnection& connection, bool kill) {
     auto host = std::make_unique<Connected>(connection, home.folder());
     ASSERT_TRUE(host->started()) << host->problem;
     Ran ran;
-    ASSERT_NE(host->agent.open("process", request("echo $PPID $$ $(sh -c 'sleep 1000 >/dev/null & echo $!') $(setsid sh -c 'sleep 1000 >/dev/null & echo $!'); exec yes >&2"), ran.handler()), 0u);
+    const std::string hides = onMac() ? "" : "$(setsid sh -c 'sleep 1000 >/dev/null & echo $!')";   // a Mac has only the group
+    ASSERT_NE(host->agent.open("process", request("echo $PPID $$ $(sh -c 'sleep 1000 >/dev/null & echo $!') " + hides + "; exec yes >&2"), ran.handler()), 0u);
     const std::string pids = firstLine(ran);
     ASSERT_NE(pids.find(' '), std::string::npos);
     ASSERT_NE(wsl("kill -0 " + pids + " && echo all"), "") << "they run";
