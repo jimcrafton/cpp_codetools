@@ -381,7 +381,7 @@ namespace codetools
             newui::AutomationItem item;
             item.kind = "pause";
             item.text = pause.to ? "over" : "now";
-            item.bounds = newui::Rect(static_cast<float>(from), 0.0f, static_cast<float>(to), plotHeight());
+            item.bounds = newui::Rect(static_cast<float>(from), 0.0f, static_cast<float>(to - from), plotHeight());
             out.push_back(item);
         }
         for (const Mark& mark : model_->marks())
@@ -390,7 +390,7 @@ namespace codetools
             newui::AutomationItem item;
             item.kind = "mark";
             item.text = mark.text;
-            item.bounds = newui::Rect(x - kMarkSize / 2.0f, plotHeight() - kMarkSize, x + kMarkSize / 2.0f, plotHeight());
+            item.bounds = newui::Rect(x - kMarkSize / 2.0f, plotHeight() - kMarkSize, kMarkSize, kMarkSize);
             out.push_back(item);
         }
     }
