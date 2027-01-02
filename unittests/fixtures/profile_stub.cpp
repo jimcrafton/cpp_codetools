@@ -1,10 +1,13 @@
-// Stands in for Visual Studio's collector and for codetools_profile in ide_tests. PROFILE_STUB_DIR is a folder: each call adds its command
-// to calls.txt there, and an empty file there changes what the command does: "<command>.fail", "<command>.slow" (1 s), "<command>.hang".
+// Stands in for codetools_collector in ide_tests. PROFILE_STUB_DIR is a folder: the command line and what comes on the input are added to
+// calls.txt there, and an empty file there changes what it does: "start.fail", "start.slow" (1 s before it records), "start.hang" (it never
+// does), "ends" (it stops by itself), "make.fail", "make.hang" (the profile is never finished).
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <string>
+#include <thread>
 
 #include <windows.h>
 
@@ -14,40 +17,52 @@ int main(int count, char** values) {
         return 9;
     }
     const std::filesystem::path folder = dir;
-    const std::string command = values[1];
-    std::string line = command;
+    std::string line = values[1];
     std::string out;
     for (int i = 2; i < count; ++i) {
-        const std::string value = values[i];
-        line += "|" + value;
-        if (value.rfind("/output:", 0) == 0) {
-            out = value.substr(8);
-        } else if (value == "--out" && i + 1 < count) {
+        line += std::string("|") + values[i];
+        if (std::string(values[i]) == "--out" && i + 1 < count) {
             out = values[i + 1];
         }
     }
-    std::ofstream(folder / "calls.txt", std::ios::app) << line << "\n";
-    const auto told = [&](const char* what) { return std::filesystem::exists(folder / (command + what)); };
-    if (told(".hang")) {
-        ::Sleep(60000);
+    const auto note = [&](const std::string& what) { std::ofstream(folder / "calls.txt", std::ios::app) << what << "\n"; };
+    const auto told = [&](const char* what) { return std::filesystem::exists(folder / what); };
+    const auto say = [](const char* what) {
+        std::puts(what);
+        std::fflush(stdout);
+    };
+    note(line);
+    const HANDLE stop = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::thread([&]() {
+        std::string told;
+        while (std::getline(std::cin, told)) {
+            note(told);
+            ::SetEvent(stop);
+        }
+        note("end");
+        ::TerminateProcess(::GetCurrentProcess(), 0);
+    }).detach();
+    if (told("start.fail")) {
+        say("the start went wrong");
+        ::TerminateProcess(::GetCurrentProcess(), 1);
     }
-    if (told(".slow")) {
+    if (told("start.slow")) {
         ::Sleep(1000);
     }
-    std::puts("Microsoft (R) VS Standard Collector");
-    if (told(".fail")) {
-        std::printf("\n%s went wrong\n", command.c_str());
-        return command == "convert" ? 1 : 0;   // the collector says 0 whatever happens
+    if (told("start.hang")) {
+        ::Sleep(INFINITE);
     }
-    if (command == "start" || command == "update" || command == "stop") {
-        std::string id = values[2];
-        for (char& c : id) {
-            c = c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c;
-        }
-        std::printf("Session %s: {%s}\n  Running\n", values[2], id.c_str());
+    say("recording");
+    ::WaitForSingleObject(stop, told("ends") ? 200 : INFINITE);
+    say("stopping");
+    if (told("make.hang")) {
+        ::Sleep(INFINITE);
     }
-    if (!out.empty()) {
-        std::ofstream(out) << command;
+    if (told("make.fail")) {
+        say("the file went wrong");
+        ::TerminateProcess(::GetCurrentProcess(), 1);
     }
-    return 0;
+    std::ofstream(out) << "made";
+    say("a PDB is missing");
+    ::TerminateProcess(::GetCurrentProcess(), 0);
 }

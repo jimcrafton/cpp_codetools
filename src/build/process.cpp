@@ -211,7 +211,7 @@ bool Process::start(const ProcessOptions& options, LineHandler onLine, ExitHandl
         return false;
     }
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    limits.BasicLimitInformation.LimitFlags = options.endsItself ? 0 : JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (options.lowPriority) {
         limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PRIORITY_CLASS;
         limits.BasicLimitInformation.PriorityClass = BELOW_NORMAL_PRIORITY_CLASS;

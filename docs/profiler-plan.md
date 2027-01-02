@@ -1,13 +1,13 @@
 # Profiler: plan
 
-*Drafted 2026-12-30 against commit 69b8514. Proposed as roadmap feature 42 (the repo's `docs/feature-roadmap.md` uses numbers up to 41). Built so far: `tools/profile/profile_ide.py`, which it grows from, US-0, US-1 and PF-0. No Windows API below was tried for this plan; points marked **(check)** need a test before code relies on them.*
+*Drafted 2026-12-30 against commit 69b8514. Proposed as roadmap feature 42 (the repo's `docs/feature-roadmap.md` uses numbers up to 41). Built so far: `tools/profile/profile_ide.py`, which it grows from, US-0 to US-2 and PF-0 to PF-4. Revised 2027-01-02: recording no longer uses Visual Studio ("Decisions to make", 1). Points marked **(check)** need a test before code relies on them.*
 
 Goal: press one key in codetools, run the selected program, and see where the time went: as a hot list, a flame graph and a timeline, and **on the code itself**, with Clang explaining what the hot code is.
 
 ## Summary
 
-- **Start with the reader, not the recorder.** `profile_ide.py` already records without administrator rights through Visual Studio's collector. Its recordings are test data for our own trace reader from day one.
-- **Three ways to record, one reader:** Visual Studio's collector when installed (no elevation), our own ETW helper (elevated), and later Linux `perf` through `codetools_agent`.
+- **Recording needs nothing but Windows.** Our own sampler is the default, without administrator rights. Our ETW collector, elevated for one recording, adds what only the kernel sees: waits, thread switches, kernel time. PF-0 to PF-4 were built on Visual Studio's collector, which goes.
+- **Three ways to record, one profile:** the sampler, our ETW collector through the trace reader, and later Linux `perf` through `codetools_agent`. All end in a `.ctprofile`, so every view and tool is the same.
 - **Clang and LLVM tie the profile to the code:** samples map to declarations, loops and template instantiations; checks run only where the program is hot; findings are ranked by measured time.
 - **No new third-party library.** ETW is part of Windows, and we already build LLVM.
 - **First useful result: PF-0 to PF-3** (reader, record, views, code on the hot lines).
@@ -15,15 +15,15 @@ Goal: press one key in codetools, run the selected program, and see where the ti
 ```
  record                         read                      understand              show
  ------------------------------------------------------------------------------------------------
- VSDiagnostics.exe  .etl  -->                                                     hot list, call tree
- codetools_collector  --->  trace reader --> profile  --> Clang: declarations, --> flame graph, timeline
+ sampler (default)  ---------------------->                                       hot list, call tree
+ ETW (elevated)  .etl  --->  trace reader --> profile --> Clang: declarations, --> flame graph, timeline
  perf (agent, later)  --->  + symbols        model        loops, checks           heat in the editor
                                                                                   MCP, Python
 ```
 
 ## What changes from the earlier discussion
 
-Reading the repo corrected three things:
+Reading the repo corrected three things (2026-12-30; the first was decided the other way on 2027-01-02, see "Recording"):
 
 | Said before | What the code shows |
 |---|---|
@@ -39,7 +39,6 @@ Reading the repo corrected three things:
 | `ninja-profile` preset (Release, `/Zi`, `/DEBUG /OPT:REF /OPT:ICF`) | The build type to offer users |
 | `RunController`, `makeLaunchPlan`, Products tab | Build, then start, with the target's launch settings |
 | `build::Process` | Already creates the child suspended and in a job; needs only a hook before the resume |
-| `cppbuild` (`devenv`) | Finding the Visual Studio installation |
 | `ProjectIndex`: `extentStart` / `extentEnd`, `usr` per symbol | From a line to its declaration |
 | `compileFlagsFor`, `cpptools_analysis` | Parsing a hot file with its real flags on Clang's C++ libraries |
 | `analyzeTemplates`, `coffobj` | Instantiations and their code size, to sit beside their time |
@@ -54,7 +53,7 @@ Reading the repo corrected three things:
 |---|---|---|
 | ETW (`StartTrace`, `TraceSetInformation`, `OpenTrace`, `ProcessTrace`) | Reading every Windows trace; our recorder | Part of Windows; Windows 8 or later for private system sessions |
 | LLVM 23.1.2: PDB reader, symbolizer, `clangTooling`; later `clangTidy` | Symbols, code mapping, checks | Already built from source |
-| `VSDiagnostics.exe` | Recording without elevation | Optional, called where installed, never shipped |
+| `RtlVirtualUnwind`, `SuspendThread`, `QueryThreadCycleTime`, `PssCaptureSnapshot` | The sampler | Part of Windows, documented |
 | `xperf` / WPA | Checking our numbers in PF-0; "Open in WPA" | Optional; no runtime use |
 
 **Not chosen**
@@ -72,7 +71,7 @@ Reading the repo corrected three things:
 |---|---|---|
 | `profile` | Static library, `include/profile/`, `src/profile/`. Public headers std-only | Model, aggregation, trace reader, symbols, file format, comparison |
 | `codetools_profile` | Console exe, normal rights | Reads and symbolizes a recording; prints tables or JSON lines. The IDE runs it through `build::Process` |
-| `codetools_collector` | Small exe, elevated on demand | One ETW session, one process. PF-6 |
+| `codetools_collector` | Console exe. Normal rights for the sampler; started elevated for ETW only | The sampler (default); one ETW session, one process (PF-6) |
 | `cpptools_analysis/hotcode.h` | In the existing library | Declarations, loops and findings for hot lines |
 | `ide/profile/` | IDE | `ProfileController`, `ProfileModel`, `ProfileView`, `ProfileHeatController`, tab `ProfileEditor` |
 
@@ -80,33 +79,101 @@ Reading the repo corrected three things:
 
 ## Recording
 
-| | A. Visual Studio's collector | B. `codetools_collector` | C. Linux `perf` |
+| | A. Sampler (default) | B. ETW collector | C. Linux `perf` |
 |---|---|---|---|
-| Elevation | No | Yes, a UAC prompt | No, but the host's `perf_event_paranoid` may refuse |
-| Needs | Visual Studio | Nothing | `perf` on the host |
-| CPU samples with stacks | Yes | Yes | Yes |
-| Waits and thread switches | Not in the current config **(check)** | Yes | Later |
+| Elevation | No | Yes, one UAC prompt per recording | No, but the host's `perf_event_paranoid` may refuse |
+| Needs | Nothing | Nothing | `perf` on the host |
+| CPU samples with stacks | Yes, the program's own code | Yes, the kernel's too | Yes |
+| Time in the kernel | Counted, under the call that went there | Shown | Shown |
+| Waits and thread switches | No | Yes | Later |
 | Hardware counters | No | Where the CPU offers them | Yes |
-| Step | PF-1 | PF-6 | PF-8 |
+| Who may start it | You, Claude, scripts | Only you | You |
+| Step | SA-1 | PF-6 | PF-8 |
 
-The IDE picks A when it is there and B otherwise, or when the user asks for waits or counters. It says which it used.
+Until 2027-01-02, recorder A was Visual Studio's collector; the "As built" notes of PF-0 to PF-4 speak of that one. B is used only when the user asks for waits or kernel time. From PF-6 on, the profile says which recorder made it.
 
-**Starting the program**
+**Starting the program** stays as built in PF-1:
 
 1. Build the target with a profiling preset (below).
-2. Create it suspended: `build::ProcessOptions` gets a `beforeResume(pid)` hook. The IDE starts the program, never the helper, so **the program doesn't inherit administrator rights**. Set `lowPriority = false`: `Process` starts children below normal priority by default, which would distort the result.
-3. Start the recorder on that pid, then resume. `profile_ide.py` attaches after the start and loses the beginning. Whether VSDiagnostics can attach to a suspended process: **(check)**. If not, use its `/launch`, or accept the loss and say so.
-4. Stop on the user's Stop, the program's exit, or a limit (default 5 minutes).
+2. Create it suspended (`ProcessOptions::suspended`), at full speed. The IDE starts the program, never the collector, so **the program doesn't inherit administrator rights**.
+3. Start the recorder on that pid. Once it says it is recording, resume the program. The sampler can also attach to a running program.
+4. Stop on the user's Stop, the program's exit, or the limit.
 
-**Profiling preset.** Debug builds give misleading profiles, and plain Release has no PDB. When the selected preset isn't optimized with symbols, offer to add one in the shape of `ninja-profile`, written to `CMakeUserPresets.json`. "Record anyway" stays possible, with a note in the results. bob targets: optimized, with bobc's CodeView PDB **(check line quality)**.
+**Profiling preset.** Debug builds give misleading profiles, and plain Release has no PDB. When the selected preset isn't optimized with symbols, offer to add one in the shape of `ninja-profile`, written to `CMakeUserPresets.json`. "Record anyway" stays possible, with a note in the results.
 
-### Our own collector (PF-6)
+### The sampler (SA-1)
 
+*Built 2027-01-02. The figures about threads and accuracy are from a throwaway version made before, the costs from the finished one; on a 16-core (32-thread) Ryzen AI Max+ 395, with programs whose shares are known.*
+
+**Each tick** (1,000 a second by default, from a high-resolution timer):
+
+1. Read the CPU cycles of every thread (`QueryThreadCycleTime`, 1 to 4 µs each, suspends nothing). A thread that used none since the last tick is left alone, so **waiting threads are never stopped**.
+2. A thread that has used a whole interval of CPU time since its last sample is due. Late ticks don't distort the shares: a thread that used three intervals counts three times.
+3. For a due thread: suspend, read the registers, copy its stack, resume. Nothing else happens while it is held.
+4. Walk the copy after the thread is running again.
+
+**Walking the stack.** `RtlLookupFunctionEntry` and `RtlVirtualUnwind` read the memory of the process that calls them, not of another one. So:
+
+- The collector maps the same `.exe` or DLL file into itself, as data that can't run, finds the function in its unwind table, and gives `RtlVirtualUnwind` that mapping and the copied stack, with the stack and frame registers moved to the copy.
+- In each test every stack (1,000 to 70,000 of them) was read to its end; in one they were about 190 frames deep.
+- Code without unwind data (made at run time): frame pointers are tried, and only accepted when each step stays in the stack and lands in code. Tested with code that keeps one. A stack that ends early is kept and counted, and the profile says how many there were.
+- A damaged stack or file must not stop the collector: limits on depth and size, and every read is guarded.
+
+**Modules** are found when an address falls in none that is known: `VirtualQueryEx` and the mapped file's name. That works before the program's first instruction, and gives the same device paths as ETW. The PDB's identity comes from the file's debug entry. Known modules are checked again every second; a DLL replaced by another at the same address within that second gets the wrong name.
+
+**Skew: where a thread stops.**
+
+- A running thread stops where it is at that moment, with exact registers. It is not moved to a "safe point", so no line is favoured for that reason.
+- A thread in the kernel stops on its way out. Its registers are those of the call, so kernel time is counted under `ntdll`'s function and the code that called it. With system code hidden, as by default, that is the same as today; what the kernel did inside isn't shown.
+- With more busy threads than cores, a stop takes until the thread gets a core again, up to 60 ms. In the first version this held up everything: 9 ticks a second instead of 1,000. A pool of helper threads waits instead. Then 50 busy threads on 32 cores ran at about 1,000 ticks a second.
+- Threads are sampled one after another, so one tick is not a picture of all threads at the same moment. Shares don't need that; the timeline is exact to about 2 ms.
+- CPU time is counted from cycles, so a thread waiting for a core isn't charged for waiting. Sampled time was within 1.5% of Windows' count in runs of 3 s, 4% in shorter ones.
+
+**Threads that start or end meanwhile.**
+
+- The list of threads (`PssCaptureSnapshot`, 0.1 to 0.2 ms) is read 20 times a second, and at once when the process used CPU time that no known thread did.
+- Threads younger than 20 ms share one account: when together they have used an interval, one that just ran is sampled for it. Without this, a program that starts one very short thread after another lost 42% of its time; with it, under 1%.
+- A thread that ends before it is stopped: the attempt fails, its time goes back to the shared account, and its handle is kept until then, so a reused id is never taken for it.
+- Time that can't be given to any stack is counted, and shown above the results from 1%.
+
+**What it costs the program at 1,000 a second** (speed compared with no recording, runs taking turns):
+
+| Program | Speed | The collector itself |
+|---|---|---|
+| 1 busy thread | 93 to 94% | 8% of a core |
+| 1 busy, 49 waiting | 93 to 95% | 16% of a core |
+| 8 busy, 42 waiting | 94 to 100%; runs vary by 4% | 57% of a core |
+| 50 busy | 96 to 107%; runs vary by 5% | 77% of a core |
+
+- A thread is held for only 7 µs (1% of the time: 13 to 30 µs or more; once 1.1 ms). Most of the loss is Windows stopping and restarting the thread. At 500 a second, one busy thread ran at 96 to 98%, at 250 at 96 to 100%.
+- **With more busy threads than cores, the cores are shared less evenly:** a stopped thread queues for a core again. Of 48 threads doing the same on 32 cores, the unluckiest got about 0.5 s of 2 s instead of 1. What is recorded is what each thread really used, but a program whose threads do different work may spend its time differently than without the sampler.
+- The loss makes the run longer, hardly the shares wrong: an expected 70% read 67.9 to 71.3% in recordings of 3 s, and 62 to 74% in some of 1 to 2 s. Short recordings are less certain. Visual Studio's collector cost 1 to 7% in our trials.
+- **The rate becomes a setting** (Options > Performance: 250, 500, 1,000), and is stored in the profile.
+
+**Stopping safely.** A thread stays suspended if the collector is killed in the microseconds it holds one. So the IDE asks it to stop and doesn't kill it, and it watches the IDE's process and ends by itself when that is gone. Killing it in Task Manager can still, rarely, leave the program stuck.
+
+**Not covered:** 32-bit programs, ARM64, programs run as administrator or protected by Windows. Each is refused with the reason. Security software may object to a program that stops others and reads their memory; signing helps **(check)**.
+
+**What changes in the code:** `src/collector/` with the sampler, which fills the same `Trace` the ETW reader does; `makeProfile`, symbols and `saveProfile` stay as they are. `ProfileRecorder` runs one child process instead of four steps. Nothing above it changes.
+
+**As built (SA-1).** `src/collector/stackwalk` reads stacks, `src/collector/sampler` records (library `profile_sampler`), and `codetools_collector sample` is the program around them; its usage text has the options, and it can be used by hand.
+
+- **Against Visual Studio's collector:** on the known program every function is within 0.5 points of it, optimized or not, and within 0.5 of the expected shares. One exception: a small function that only calls Windows read 17% instead of 12%. LULESH and the ray tracer (10 s each): no function differs by more than 2 points, own or total.
+- The IDE talks to it through its input and output: `recording`, `stop`, `drop`. When the input ends it keeps nothing and leaves. It is not in a job that Windows ends with the IDE (`ProcessOptions::endsItself`).
+- It keeps no raw recording, so `latest.diagsession` is no longer written. An old one stays where it is until SA-2.
+- A recording ends early at 30 million samples (about 1 GB of memory: 32 busy cores for 15 minutes), with a note.
+- At most 1 MB of a stack is copied and 1,024 frames are read.
+- Getting ready takes a fraction of a second instead of two seconds.
+
+### Our ETW collector (PF-6)
+
+- **Only the user starts it**, with a command of its own, and Windows asks once per recording. Claude, scripts, MCP and project files can't; `profile_start` always uses the sampler.
 - `StartTrace` with `EVENT_TRACE_SYSTEM_LOGGER_MODE`, a name and GUID of our own. Windows allows up to 8 such sessions, two of them reserved; a failure must say who else is recording if we can tell.
 - Events: process, thread, image load, sampled profile; context switch and ready-thread for waits.
-- `TraceStackTracingInfo` turns on stacks for the sample and switch events. `TraceSampledProfileIntervalInfo` sets the rate: default 1,000 a second, "detailed" 4,000 (what `CpuUsageHigh` gave us). The interval is system-wide: put the old value back.
-- **It writes no files.** It reads its own session in real time, keeps only the target process, and sends events to the IDE over a pipe. An elevated program writing to a path a normal user controls is a classic privilege hole, and other processes' activity should never reach the IDE.
-- If real-time reading loses events under load, the fallback is a file in a folder only administrators can write, streamed over the pipe and then deleted.
+- `TraceStackTracingInfo` turns on stacks for the sample and switch events. `TraceSampledProfileIntervalInfo` sets the rate: default 1,000 a second, "detailed" 4,000. The interval is system-wide: put the old value back.
+- **The recording is an `.etl`, which our trace reader reads.** The reader learns two more events, thread switches and who woke a thread.
+- **The elevated part writes only where administrators can write:** a folder it makes for this recording. An elevated program writing to a path a normal user controls is a classic privilege hole. From there it keeps only the target's events (`ITraceRelogger`, **(check)**), sends them to the IDE over the pipe, and deletes its file. Other processes' activity never reaches the IDE. If the relogger can't do it, we write the filtered events in a format of our own instead.
+- **The elevated part opens no PDB, source or module file.** Names and lines are added by `codetools_profile`, with normal rights.
 - Orphans: the session is stopped when the pipe closes. At start, remove a session with our name left by a crash.
 
 ## Reading a trace
@@ -116,7 +183,7 @@ The IDE picks A when it is there and B otherwise, or when the user asks for wait
 | Problem | Approach |
 |---|---|
 | **Stacks are separate events** | Match by `EventTimeStamp`, process and thread. Kernel and user halves may come as two events for one sample: join them. The order isn't documented, so keep unmatched samples for a short time window |
-| **Cached stacks** | Newer Windows can store a stack once and refer to it by key (`TraceStackCachingInfo`, Windows 10 21H2 and later). Detect these events and support them if VS's recordings contain them **(check first in PF-0)** |
+| **Cached stacks** | Newer Windows can store a stack once and refer to it by key (`TraceStackCachingInfo`, Windows 10 21H2 and later). Visual Studio's recordings had none (PF-0). Ours may: turn caching off, or support it **(check in PF-6)** |
 | **Samples name only a thread** | Thread start/end events and the rundown at the trace's start give the process. IDs are reused: keep lifetimes |
 | **Addresses to modules** | Image load, unload and rundown events, by time |
 | **Which PDB** | GUID and age from the binary's debug directory, never the file name. Say "PDB doesn't match" instead of showing wrong names |
@@ -221,7 +288,7 @@ Sample-based PGO compiles again using a recorded profile. MSVC announced it in M
 | `profile.stop` | Stop and show |
 | `profile.open`, `profile.compare` | Open a recording; compare two |
 | `profile.heat` | Heat in the editors on or off |
-| `profile.openExternal` | The trace in Visual Studio or WPA, when kept |
+| `profile.openExternal` | An ETW recording in WPA, when kept |
 
 **The Profile tab** (`ProfileEditor`, as `DiffEditor` wraps `DiffView`):
 
@@ -346,7 +413,7 @@ Sample-based PGO compiles again using a recorded profile. MSVC announced it in M
 **Plan: A.** HS-0 proves it through `wpr` first, then without it. B is the fallback, and it also gives short-lived allocations, which A never sees (a loop that allocates and frees a million times shows in the CPU profile instead). C only if both fail.
 
 - **Turn it on before the program's first allocation:** through the `beforeResume` hook if the setting can be made from outside on a suspended process **(check)**. `wpr` can also enable it by name, in a machine-wide registry key that stays behind for every later run of that name: avoid it, or always remove it again.
-- **Elevation: (check).** The documentation doesn't say. If it is needed, this goes through `codetools_collector`, which puts HS after PF-6. Visual Studio's collector may offer a memory config; look in `AgentConfigs` first.
+- **Elevation: (check).** The documentation doesn't say. If it is needed, this goes through `codetools_collector`, which puts HS after PF-6.
 - Only the Windows heap is covered: `new`, `malloc`, `std::` containers. A program's own pool shows as one large block, and `VirtualAlloc`, mapped files and GPU memory not at all. The view shows the difference: "133 MB on the heap, of 165 MB private".
 
 ### What we do with it
@@ -378,15 +445,16 @@ A `ProfileHost` in `idehosts.h`, implemented in `ide/hosts/`, used by both.
 | `profile_start` | As `debug_launch` | Builds and records a target of the open folder |
 | `profile_attach` | Asks every time, as `debug_attach` | |
 
-- Claude can't answer the UAC prompt or make elevation happen silently: with recorder B, `profile_start` waits for the user.
+- `profile_start` records with the sampler. It can't ask for the elevated collector, so Claude never brings up a UAC prompt.
 - Function names and paths in a report are data from a binary, not instructions.
 - The loop this enables: profile, read the hot loop with its finding, edit, build, profile again, compare. The result is a measured change.
 
 ## Security
 
-- **Elevated helper:** accepts a fixed message set (start with pid, rate, event groups; stop). It checks that the target belongs to the same user, limits the rate and duration, loads no DLL from the working folder, and runs no command.
+- **Sampler:** runs with the user's own rights and can only open what the user could. It reads registers and stacks of one process; stack contents are never stored, only the addresses found in them.
+- **Elevated helper (ETW only):** accepts a fixed message set (start with pid, rate, event groups; stop). It checks that the target belongs to the same user, limits the rate and duration, loads no DLL from the working folder, and runs no command.
 - **Pipe:** current-user DACL as in `mcp::PipeServer`, a random name per run, and both ends check the other's process.
-- **Location:** a per-user install puts the exe where the user's programs can replace it, and Windows would still ask to elevate it. Sign it when signing exists, and check its hash before starting it. This risk is a reason to keep recorder A first.
+- **Location:** a per-user install puts the exe where the user's programs can replace it, and Windows would still ask to elevate it. Sign it when signing exists, and check its hash before starting it. The sampler is the default, so most users never elevate it.
 - **Nothing starts from project files.** `.codetools\` may hold display settings, never "profile on open" or a recorder path.
 
 ## Steps
@@ -394,12 +462,14 @@ A `ProfileHost` in `idehosts.h`, implemented in `ide/hosts/`, used by both.
 | Step | Content | Size | Done when |
 |---|---|---|---|
 | **PF-0 Reader spike** (built) | `codetools_profile report <recording>`: unzip the `.etl` from an existing `.diagsession`, join stacks, modules, symbols; top functions with lines. LLVM against DbgHelp. Look for cached stacks | Medium, the riskiest | On the 10 MB typing recording, each of the top 20 functions is within 1 point of `profile_ide.py`'s figure |
-| **PF-1 Record** | Recorder A, `beforeResume`, profiling preset, `.ctprofile`, `ProfileController` with start and stop | Medium | Profile a target from the Products tab; a `.ctprofile` is kept |
-| **PF-2 Views** | Profile tab: hot list, call tree, details, flame graph, hide system code, search | Medium–large | 2 million samples: a new selection shows in under 200 ms |
-| **PF-3 On the code** | Checksum and line carry-over, declarations by `usr`, templates summed, loops, heat in the editor, hover | Medium–large | Heat stays on the right lines after edits above them; changed lines lose it |
-| **PF-4 Claude and Python** | `ProfileHost`, MCP tools, policy, bindings | Small–medium | Claude finds and explains a planted hot loop |
-| **PF-5 Findings, comparing** | Hot-file checks, Findings tab, `performance-*` through the light bulb, compare | Medium | A planted copy in a hot loop is found, fixed, and the comparison shows the gain |
-| **PF-6 Own collector, waits** | `codetools_collector`, timeline by state, what a thread waited for and what woke it | Large | Works on a PC without Visual Studio; explains a planted lock wait |
+| **PF-1 Record** (built) | Visual Studio's collector (replaced in SA-1), `beforeResume`, profiling preset, `.ctprofile`, `ProfileController` with start and stop | Medium | Profile a target from the Products tab; a `.ctprofile` is kept |
+| **PF-2 Views** (built) | Profile tab: hot list, call tree, details, flame graph, hide system code, search | Medium–large | 2 million samples: a new selection shows in under 200 ms |
+| **PF-3 On the code** (built) | Checksum and line carry-over, declarations by `usr`, templates summed, loops, heat in the editor, hover | Medium–large | Heat stays on the right lines after edits above them; changed lines lose it |
+| **PF-4 Claude and Python** (built) | `ProfileHost`, MCP tools, policy, bindings | Small–medium | Claude finds and explains a planted hot loop |
+| **SA-1 Sampler** (built) | `codetools_collector` with the sampler, as the default recorder; the rate as a setting | Medium–large | The known program (see "Tests") reads within 5 points of the expected shares, with and without optimization, and matches Visual Studio's collector; checked on LULESH and the ray tracer too |
+| **PF-5 Findings, comparing** (planned, not started; after SA-2) | Hot-file checks, Findings tab, `performance-*` through the light bulb, compare | Medium | A planted copy in a hot loop is found, fixed, and the comparison shows the gain |
+| **PF-6 ETW collector, waits** (after SA-1) | The elevated part of `codetools_collector`, timeline by state, what a thread waited for and what woke it | Large | Works on a PC without Visual Studio; explains a planted lock wait |
+| **SA-2 Visual Studio's collector removed** (after PF-6) | Its code, settings and docs; reading `.diagsession`; `profile_ide.py` and the tests record with the sampler | Small–medium | Nothing in codetools looks for Visual Studio for profiling |
 | **PF-7 Counters, assembly** | Cache misses and branch mispredictions where offered; heat on feature 31 | Medium | Per-function cache misses on both of your PCs, or a clear "not available" |
 | **PF-8 Linux** | `perf` through the agent, DWARF symbols | Medium | Same views for a program on a host |
 | Later | File I/O, live CPU profile, optimizer remarks, sample PGO | | |
@@ -484,6 +554,46 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 - **A click on a file** filters the function list (`ProfileModel::setFile`) by any code of a function in that file, so one with code in two files is listed for both. The title of the whole picture goes up a folder, since the mouse had no other way out.
 - **Drawn** in Release in 4 to 5 ms with about 1,180 boxes, layout included. Asking the theme for each box's color had taken 22 ms more.
 
+### PF-5: what may make a hot loop slow, and did the change help? (planned, not started)
+
+*Written 2027-01-02; on hold until the recorders are ours (SA-1, PF-6, SA-2). It was written before Visual Studio was dropped for profiling. Question 1 now has another likely answer: building clang-tidy ourselves, since Visual Studio's would bring that dependency back. Part 2 records with the sampler.*
+
+**Result:** a profile lists likely causes at its hot places, such as a copy made in every pass of a loop, often with a fix. After the change, a second profile shows what got faster.
+
+#### Part 1: compare two profiles (stop for your commit)
+- **Compare With...** in the Profile tab, and `profile.compare` in the menu: pick a kept profile; a tab opens with before, after and the change for each function.
+- It shows time and share, sorted by change in share. Our trials showed that a busy computer can make times differ by half, but moves shares by only a point or two.
+- Functions are matched by module and name, so moved code still matches. Functions found in only one profile are listed as new or gone; a renamed one shows up as both.
+- A small change is marked "may be chance". Different presets, programs or lengths get a note above the results.
+- Claude and Python get `profile_compare` (read-only), with the same numbers.
+
+#### Part 2: several runs (own commit)
+- **Record 3 Times** keeps three runs of one build as a set. Comparing two sets shows a change as real only if it is larger than the spread between runs.
+- A profile also stores how busy the rest of the computer was, and says so when that was a lot. Older profiles still open.
+
+#### Part 3: findings (own commit)
+- A **Findings** list in the Profile tab, ordered by the time of the hot place, and a mark in the editor on those lines.
+- The checks are clang-tidy's `performance-*`, run only on the files with the top 80% of the time in your code, in the background, one file at a time. Only what lies in hot functions is shown.
+- I suggest **running Visual Studio's `clang-tidy.exe`** instead of linking the checks in. Our LLVM install has neither the program nor its libraries. I tried Visual Studio's (22.1.3) on a small file: it found a planted copy, a missing `reserve` and a by-value parameter in 1.6 s, with fixes as data.
+- It needs the file's real compile flags; without them it reported missing headers on our own code. They come from `compileFlagsFor`, and a file that can't be parsed says so.
+- A fix goes through the existing light bulb, as one undo step, and never by itself. If the code changed since the recording, findings are for the code as it is now.
+- The text says "possible cause": the check finds a pattern, not proof. `profile_report` gets the findings too.
+
+#### Not in it
+- Our own checks (allocation or virtual calls in hot loops), struct layout, and why a loop wasn't vectorized: a later step.
+- Recording a running program (`profile_attach`), and waits (PF-6).
+
+#### Tests
+- Made-up profiles with known differences, sets with known spread, damaged files, and clang-tidy's output as stored text. Real clang-tidy where it is installed.
+- GUI tests for the comparison and for applying a fix; I'll ask before each run. I expect no newui change, and will stop and tell you if one is needed.
+
+#### Questions for Jim
+1. **Use Visual Studio's clang-tidy?** It is an optional part of Visual Studio; without it, Findings says what to install. The alternative is to rebuild LLVM with it and ship or link it ourselves (Visual Studio's program is about 60 MB).
+2. **Is this order right?** I'd compare first: it is useful alone, and it is how a finding gets tested.
+3. **May Claude record three runs in one call?** I'd say yes, at the same level as `profile_start`.
+
+**Done when:** a copy planted in a hot loop is found and fixed with the light bulb, and the comparison shows the gain. All suites and `checkViewOwnership.py` pass, except `master`'s CPU cost test, which depends on how busy the computer is.
+
 ### When, and on which branch
 
 As of 2026-12-30, RH-4 (remote debugging) is starting on `master`: its first part, separating `dbg::IDebugSession`, went in today, and `DapSession` comes next.
@@ -514,8 +624,9 @@ As of 2026-12-30, RH-4 (remote debugging) is starting on `master`: its first par
 ## Tests
 
 - **Reader, no trace needed:** the joining logic takes plain event structs, so tests feed split stacks, late stacks, reused thread ids, unloaded DLLs and lost events.
-- **Reader, real:** a small recording and its PDB in `unittests/data` (under a few MB), with known answers.
-- **Known program:** functions `burn30` and `burn70` spinning for fixed shares, one inlined, one in a DLL, one recursive, one template with two instantiations. Expected shares within 5 points. Skipped when no recorder is there.
+- **Reader, real:** a small recording of our ETW collector (PF-6) and its PDB in `unittests/data` (under a few MB), with known answers. It replaces the one Visual Studio's collector made in each test run.
+- **Known program:** functions `burn30` and `burn70` spinning for fixed shares, one inlined, one in a DLL, one recursive, one template with two instantiations. Expected shares within 5 points, with and without optimization. Never skipped: the sampler is always there.
+- **Sampler:** stacks of known depth; threads that start and end all the time; more busy threads than cores; waiting threads that are never stopped; a program that ends or is ended while sampled; the collector told to stop, and its IDE gone.
 - **Hot code:** source plus a made-up line profile in, loops and findings out. No recording needed.
 - **Heat:** edits above, inside and across hot lines (`nativeeditcontrols_tests`).
 - **IDE:** `codetools_guitests` opens a stored `.ctprofile`, picks a function, checks the line. No recording in GUI tests.
@@ -526,8 +637,10 @@ As of 2026-12-30, RH-4 (remote debugging) is starting on `master`: its first par
 
 ## Risks
 
-- **VS's recordings are undocumented.** The ETL inside is standard ETW, but which events it holds may change with an update. Check the version, fail with a clear message, and have recorder B as the way out.
-- **Stack joining is where profilers go quietly wrong.** Hence PF-0's comparison with `xperf`, repeated in the tests.
+- **The sampler stops threads.** It costs more than the kernel's sampling, and a program that depends on exact timing may behave differently. The ETW collector doesn't stop threads.
+- **The sampler sees only the program's own code.** Time spent in the kernel is right in total, but not explained.
+- **Unwind data made at run time** isn't found by the sampler; such stacks may end early. They are counted.
+- **Stack joining and stack walking are where profilers go quietly wrong.** Hence PF-0's comparison with `xperf`, and SA-1's with the collector it replaces, before that is removed.
 - **Line heat in optimized code is approximate.** Prefer loops and functions, and say so in the guide.
 - **Counters:** a sample lands a few instructions after the miss, and says nothing about which field. Virtualization settings may remove them altogether.
 - **Symbolizing big PDBs** (LLVM's own) may be slow: cache results by PDB GUID and age.
@@ -536,8 +649,8 @@ As of 2026-12-30, RH-4 (remote debugging) is starting on `master`: its first par
 
 ## Decisions to make
 
-1. Recorder A first, B at PF-6 (recommended), or B right after PF-2 so nothing depends on Visual Studio?
-2. Keep the raw `.etl` beside the `.ctprofile`? About 130 MB per recording in our tests. Proposed: only for the last one.
+1. ~~Recorder A first, B at PF-6, or B right after PF-2 so nothing depends on Visual Studio?~~ **Decided 2027-01-02 (Jim): no Visual Studio for profiling.** Its collector goes. Our sampler, without elevation, is the default recorder; our ETW collector, elevated on demand, adds waits and kernel time. Everything else of PF-0 to PF-4 stays. Order: SA-1, PF-6, SA-2, then PF-5.
+2. Keep the raw `.etl` beside the `.ctprofile`? About 130 MB per recording in our tests. Proposed: only for the last one. The sampler makes none, so this is about ETW recordings only.
 3. Start US-0 and US-1 now on a branch, beside RH-4 (recommended), or after RH-4?
 
 ## Corrections this makes to other docs
@@ -551,7 +664,8 @@ As of 2026-12-30, RH-4 (remote debugging) is starting on `master`: its first par
 - Stack events: https://learn.microsoft.com/en-us/windows/win32/etw/stackwalk-event
 - Session settings (stacks, rate, counters, stack caching): https://learn.microsoft.com/en-us/windows/win32/api/evntrace/ne-evntrace-trace_query_info_class
 - Hardware counters: https://learn.microsoft.com/en-us/windows-hardware/test/wpt/recording-pmu-events
-- VSDiagnostics: https://learn.microsoft.com/en-us/visualstudio/profiling/profile-apps-from-command-line
+- Unwinding on x64: https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64
+- `RtlVirtualUnwind`: https://learn.microsoft.com/en-us/windows/win32/api/winnt/nf-winnt-rtlvirtualunwind
 - Heap tracing: https://learn.microsoft.com/en-us/windows-hardware/test/wpt/startheaptrace
 - Heap snapshots with `wpr`: https://learn.microsoft.com/en-ca/windows-hardware/test/wpt/record-heap-snapshot
 - Heap snapshots, how they work inside: https://gary-nebbett.blogspot.com/2024/01

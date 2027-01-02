@@ -44,7 +44,8 @@ These programs ship beside `codetools.exe`:
 
 | Program | Job |
 |---|---|
-| `codetools_profile.exe` | Makes a `.ctprofile` of a CPU recording and lists the functions its time went to. The IDE starts it: DbgHelp, which it reads PDBs with, is the debugger's in the IDE's own process |
+| `codetools_profile.exe` | Lists the functions a CPU recording's time went to, and makes a `.ctprofile` of a Windows trace. Not for the IDE's own process: DbgHelp, which it reads PDBs with, is the debugger's there |
+| `codetools_collector.exe` | Records a program's CPU use and writes the `.ctprofile`. A process of its own, as it stops the program's threads for moments and must end in order; the IDE asks it to stop, never kills it |
 | `codetools_mcp.exe` | Lets an MCP client talk to the running IDE: relays stdio to the IDE's named pipe |
 | `codetools_askpass.exe` | Started by git when it needs a password; asks the IDE to show the prompt |
 | `claude/python/python.exe` | The bundled CPython 3.13; runs the Claude panel's sidecar, and its DLL is embedded for scripting |

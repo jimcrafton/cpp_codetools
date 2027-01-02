@@ -108,6 +108,8 @@ namespace CodeToolsVsix
         static constexpr Def kPerformanceReadings{ "CodeTools.performance.readingsPerSecond", "4" };
         // Debug > Profile (codetools IDE): a recording ends by itself after this many minutes, 1..60.
         static constexpr Def kLongestProfile{ "CodeTools.performance.longestProfileMinutes", "5" };
+        // The same: samples for each second of a thread's CPU time, 250, 500 or 1000.
+        static constexpr Def kProfileRate{ "CodeTools.performance.profileSamplesPerSecond", "1000" };
 
         // The open profile's heat in the margin of the editors (codetools IDE, Debug > Heat in Editors).
         static constexpr Def kProfileHeat{ "CodeTools.performance.heatInEditors", "true" };

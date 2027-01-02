@@ -116,6 +116,7 @@ Only what you changed needs to be there:
 | `performance.markOutput` | Empty | A regular expression: output lines that match get a mark there. From the next start |
 | `performance.readingsPerSecond` | `4` | How often the Performance panel measures, 1 to 10. From the next start |
 | `performance.longestProfileMinutes` | `5` | Debug > Profile stops recording after this, 1 to 60 |
+| `performance.profileSamplesPerSecond` | `1000` | How often Debug > Profile looks at a busy thread: `250`, `500` or `1000` |
 | `performance.heatInEditors` | `true` | While a profile is open, shows in the margin what lines and loops cost |
 | `remote.copies` | Empty | Where copies of folders on hosts go. Empty: `%LOCALAPPDATA%\codetools\hosts` |
 | `remote.coreDumps` | `false` | A program run on a host without the debugger may leave a core dump when it crashes |

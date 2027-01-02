@@ -83,7 +83,7 @@ Ask Claude about it, such as "does memory keep growing while this runs?": it rea
 ## See where a program spends its time
 
 **Debug > Profile** (Alt+F2), or **Profile** in the menu of a program in the Products tab, builds the program and records its CPU use from its first
-instruction. Getting ready takes about two seconds. The recording ends when the program does, when you choose **Debug > Stop Profiling** (Shift+Alt+F2), or
+instruction. The recording ends when the program does, when you choose **Debug > Stop Profiling** (Shift+Alt+F2), or
 after five minutes (**Performance > Longest profile** in the options). After Stop Profiling the program goes on running; Shift+F5 ends it.
 
 A few seconds later the profile opens as a tab. Programs yours starts are not in it.
@@ -144,10 +144,13 @@ In a bob folder nothing is asked; the profile says so when it was built with `-O
 Each profile is kept as a `.ctprofile` file with the folder's private state, in
 `%LOCALAPPDATA%\codetools\workspaces\<folder>\profiles\`; Output's IDE tab gives its full name. The newest 20 stay; rename one to keep it
 longer. Sources you hadn't committed when you profiled are copied to a `.sources` folder of the same name, so that their lines can still be found
-after you edit them; they are deleted with the profile, so rename both. The profile itself has no source text. It holds the paths of your source files, so think of that before you pass one on. `latest.diagsession` is the raw recording of the last
-one; Visual Studio opens it.
+after you edit them; they are deleted with the profile, so rename both. The profile itself has no source text. It holds the paths of your source files, so think of that before you pass one on.
 
-This needs Visual Studio with its C++ tools and profiling tools on this computer (tested with 2026). Programs on a host, and programs for Linux, can't be profiled.
+Recording looks at each busy thread 1,000 times a second and stops it for a few microseconds each time. That slows a program down by up to about a tenth, mostly one
+with a single busy thread, and hardly changes the shares. **Performance > Profile samples per second** in the options takes fewer. Record for a few
+seconds at least: a short recording is less exact. Time in Windows itself counts for the function that called it; time spent waiting is not shown.
+
+Only 64-bit (x64) programs can be profiled, and not ones that run as administrator. Programs on a host, and programs for Linux, can't be profiled.
 After Run on Host, pick **This computer** in the Build Host toolbar first.
 
 **Claude can do this too.** Ask it "why is this slow?". It builds and records a program of the open folder with the launch settings you gave it, then reads the

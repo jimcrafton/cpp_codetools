@@ -9,10 +9,10 @@
 #include "McpTestClient.h"
 
 #include <bcrypt.h>
+#include <tlhelp32.h>
 
 #include <gtest/gtest.h>
 
-#include <build/devenv.h>
 #include <build/process.h>
 
 #include <profile/profile.h>
@@ -117,8 +117,17 @@ std::string texts(guitest::App& app) {
     return app.textOf("programText") + "\n" + app.textOf("outputText");
 }
 
-fs::path collector() {
-    return build::findVisualStudio() / "Team Tools" / "DiagnosticsHub" / "Collector" / "VSDiagnostics.exe";
+// How many collectors run that this IDE started, also after it has ended.
+std::size_t collectorsOf(unsigned long ide) {
+    std::size_t count = 0;
+    const HANDLE list = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = ::Process32FirstW(list, &entry); more; more = ::Process32NextW(list, &entry)) {
+        count += entry.th32ParentProcessID == ide && ::_wcsicmp(entry.szExeFile, L"codetools_collector.exe") == 0 ? 1 : 0;
+    }
+    ::CloseHandle(list);
+    return count;
 }
 
 // The project's preset is a Debug one, so Profile asks first.
@@ -320,9 +329,6 @@ std::string run(const std::vector<std::string>& args) {
 } // namespace
 
 TEST(CodetoolsProfileGui, AProductIsProfiledUntilStopProfilingAndUntilItsEnd) {
-    if (!fs::exists(collector())) {
-        GTEST_SKIP() << "no VSDiagnostics.exe";
-    }
     ProfileProject project;
     project.write("mode.txt", "load");
     guitest::App app(CODETOOLS_EXE, project.arguments());
@@ -355,11 +361,10 @@ TEST(CodetoolsProfileGui, AProductIsProfiledUntilStopProfilingAndUntilItsEnd) {
     picture(app, "profileRoot", "profile_tab_recorded.bmp");
     EXPECT_FALSE(::DeleteFileW(project.exe("ninja-debug-profile").c_str())) << "it goes on running";
     ASSERT_EQ(project.kept(".ctprofile").size(), 1u);
-    ASSERT_EQ(project.kept(".diagsession").size(), 1u);
-    EXPECT_TRUE(project.kept("").empty()) << "the work folder is gone";
+    EXPECT_EQ(collectorsOf(app.processId()), 0u);
 
-    // The raw recording says the same: for each function its share, its total and its samples.
-    const std::string raw = run({ (fs::path(CODETOOLS_EXE).parent_path() / "codetools_profile.exe").string(), "report", project.kept(".diagsession").front().string(),
+    // codetools_profile says the same: for each function its share, its total and its samples.
+    const std::string raw = run({ (fs::path(CODETOOLS_EXE).parent_path() / "codetools_profile.exe").string(), "report", project.kept(".ctprofile").front().string(),
                                   "--top", "0", "--hide-system" });
     const std::vector<guitest::DrawnItem> shown = shownRows(app, "function");
     EXPECT_GE(shown.size(), 1u);
@@ -396,14 +401,10 @@ TEST(CodetoolsProfileGui, AProductIsProfiledUntilStopProfilingAndUntilItsEnd) {
     app.key(VK_DOWN);
     app.key(VK_RETURN);
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return selectedTab(app) == first; })) << selectedTab(app) << ", not " << first << ", focus " << app.ask("{\"cmd\":\"focused\"}").raw();
-    EXPECT_EQ(project.kept(".diagsession").size(), 1u);
     ASSERT_TRUE(app.closeWindow());
 }
 
 TEST(CodetoolsProfileGui, AProgramThatEndsAtOnceAndClosingWhileRecording) {
-    if (!fs::exists(collector())) {
-        GTEST_SKIP() << "no VSDiagnostics.exe";
-    }
     ProfileProject project;
     project.write("mode.txt", "quick");
     guitest::App app(CODETOOLS_EXE, project.arguments());
@@ -429,15 +430,11 @@ TEST(CodetoolsProfileGui, AProgramThatEndsAtOnceAndClosingWhileRecording) {
     ASSERT_TRUE(answer(app, "profileAnyway"));
     ASSERT_TRUE(programSays(app, "mode load")) << texts(app);
     ::Sleep(1000);
-    const std::vector<fs::path> work = project.kept("");
-    ASSERT_EQ(work.size(), 1u);
-    const std::string session = work.front().filename().string().substr(std::string("recording-").size());
-    const std::string status = run({ collector().string(), "status", session });
-    EXPECT_NE(status.find("{" + session + "}"), std::string::npos) << status;
+    const unsigned long ide = app.processId();
+    EXPECT_EQ(collectorsOf(ide), 1u);
     ASSERT_TRUE(app.closeWindow());
     EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return ::DeleteFileW(project.exe().c_str()) != FALSE; })) << "the program has ended too";
-    EXPECT_TRUE(waitFor(std::chrono::seconds(20), [&]() { return run({ collector().string(), "status", session }).find("{" + session + "}") == std::string::npos; }))
-        << "nothing goes on recording";
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return collectorsOf(ide) == 0; })) << "nothing goes on recording";
     EXPECT_EQ(project.kept(".ctprofile").size(), before);
 }
 
@@ -1136,9 +1133,6 @@ TEST(CodetoolsProfileMcp, ClaudeReadsWhereTheTimeWent) {
 
 // Claude records a program with a planted hot loop, built for real, and finds the loop.
 TEST(CodetoolsProfileMcp, ClaudeRecordsAndFindsThePlantedLoop) {
-    if (!fs::exists(collector())) {
-        GTEST_SKIP() << "no VSDiagnostics.exe";
-    }
     ProfileProject project;
     project.write("main.cpp", std::string(kMain) + "// the end\n");
     project.write("mode.txt", "load");
@@ -1208,9 +1202,6 @@ TEST(CodetoolsProfileMcp, ClaudeRecordsAndFindsThePlantedLoop) {
 
 // Ctrl+F5 would start it on a host. A profile of it can't be made, and nothing may start there instead.
 TEST(CodetoolsProfileMcp, AProgramForLinuxIsRefused) {
-    if (!fs::exists(collector())) {
-        GTEST_SKIP() << "no VSDiagnostics.exe";
-    }
     ProfileProject project;
     std::string elf(64, '\0');   // a header is enough to know it by
     elf.replace(0, 6, "\x7f" "ELF\x02\x01");

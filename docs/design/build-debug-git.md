@@ -75,10 +75,11 @@ otherwise a cloned project could name a host's folder to write into.
 without UI. A program run without the debugger is a `build::Process` whose output goes to Output's Program tab.
 
 Debug > Profile is Ctrl+F5 with a program that waits before its first instruction. `RunController` says so (`onProgramSuspended`),
-`ProfileController` starts a `ProfileRecorder`, and the program is resumed once Visual Studio's collector is attached. The recorder runs each
-step as a child process on a thread of its own, and `codetools_profile` turns the recording into a `.ctprofile` that `ProfileStore` keeps. It
+`ProfileController` starts a `ProfileRecorder`, and the program is resumed once `codetools_collector` says it is recording. The recorder waits
+for that child process on a thread of its own. The collector writes the `.ctprofile` itself, and `ProfileStore` keeps it. It
 opens as a tab: `ProfileEditor` around a `ProfileView`, whose `ProfileModel` reads the file and counts on a thread of its own (`profile/aggregate.h`). The
-collector's session is tied to the IDE's process, so it ends by itself when the IDE closes or crashes. Claude and scripts start one through `ProfileController::startFor`, which never opens a dialog; every recording has an id, and its state is asked for
+collector stops the program's threads for moments, so it is told "stop" or "drop" on its input and never killed unless it hangs; when the input ends, because the IDE
+closes or crashes, it keeps nothing and leaves (`ProcessOptions::endsItself`). Claude and scripts start one through `ProfileController::startFor`, which never opens a dialog; every recording has an id, and its state is asked for
 (`recordingOf`), so the wait stays off the UI thread. `ProfilingBuild` (no UI) says whether the build
 is worth profiling and writes the profiling preset; it checks the result by loading the presets again and puts the file back if they don't work.
 

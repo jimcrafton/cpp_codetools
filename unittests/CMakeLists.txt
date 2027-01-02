@@ -120,11 +120,20 @@ target_compile_definitions(cppbuild_tests PRIVATE USAGE_LOAD_EXE="$<TARGET_FILE:
 add_executable(profile_tests test_usage_sampler.cpp test_usage_history.cpp test_profile_trace.cpp test_profile_aggregate.cpp)
 target_link_libraries(profile_tests PRIVATE profile GTest::gtest_main)
 
-# profile_read_tests - recordings as files, and a real one of a program with known shares (skipped without Visual Studio's collector).
+# profile_read_tests - recordings as files, a real one of a program with known shares (skipped without Visual Studio's collector), and the
+# sampler with programs of its own. Run it alone: it measures CPU time.
 add_subdirectory(fixtures/profile_load)
-add_executable(profile_read_tests test_profile_recording.cpp tempfolder.h)
-target_link_libraries(profile_read_tests PRIVATE profile_read cppbuild GTest::gtest_main)
-add_dependencies(profile_read_tests profile_load usage_load)
+set(SAMPLED_NAME _optimized)
+set(SAMPLED_FLAGS "/O2 /Ob2")
+add_subdirectory(fixtures/sampled_load fixtures/sampled_load_optimized)
+set(SAMPLED_NAME _plain)
+set(SAMPLED_FLAGS "/Od /Ob0")
+add_subdirectory(fixtures/sampled_load fixtures/sampled_load_plain)
+add_executable(profile_read_tests test_profile_recording.cpp test_profile_sampler.cpp tempfolder.h)
+target_link_libraries(profile_read_tests PRIVATE profile_read profile_sampler cppbuild GTest::gtest_main)
+add_dependencies(profile_read_tests profile_load usage_load sampled_load_optimized sampled_load_plain)
+target_compile_definitions(profile_read_tests PRIVATE SAMPLED_OPTIMIZED_EXE="$<TARGET_FILE:sampled_load_optimized>"
+    SAMPLED_PLAIN_EXE="$<TARGET_FILE:sampled_load_plain>")
 target_compile_definitions(profile_read_tests PRIVATE PROFILE_LOAD_EXE="$<TARGET_FILE:profile_load>" OTHER_PDB="$<TARGET_PDB_FILE:usage_load>")
 if(MSVC)
     target_compile_options(profile_read_tests PRIVATE /utf-8)
@@ -220,10 +229,11 @@ target_include_directories(ide_tests PRIVATE "${CMAKE_SOURCE_DIR}/ide" "${CMAKE_
 target_link_libraries(ide_tests PRIVATE newui bcrypt profile paths cppbuild classmodel claudepanel cmakemodel lex git remote cpptools cpptools_codegen GTest::gtest_main)
 cpptools_copy_libclang_dll(ide_tests)
 add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours
-add_executable(profile_stub fixtures/profile_stub.cpp)   # test_profile_recorder: the collector and codetools_profile
-add_dependencies(ide_tests profile_stub profile_load codetools_profile)
+add_executable(profile_stub fixtures/profile_stub.cpp)   # test_profile_recorder: the collector
+add_dependencies(ide_tests profile_stub profile_load codetools_profile codetools_collector)
 target_compile_definitions(ide_tests PRIVATE COLOUR_TEST_EXE="$<TARGET_FILE:paths_tests>"
     PROFILE_STUB_EXE="$<TARGET_FILE:profile_stub>" PROFILE_LOAD_EXE="$<TARGET_FILE:profile_load>" PROFILE_TOOL_EXE="$<TARGET_FILE:codetools_profile>"
+    COLLECTOR_EXE="$<TARGET_FILE:codetools_collector>"
     TERMINAL_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/terminal"
     IDE_TEST_TEMPLATES="${CMAKE_SOURCE_DIR}/ide/Resources/templates" NEWUI_TEST_ROOT="${newui_SOURCE_DIR}" BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
 if(MSVC)

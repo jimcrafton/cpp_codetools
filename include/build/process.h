@@ -55,6 +55,7 @@ struct ProcessOptions {
     bool lowPriority = true;
     bool fullSpeed = false;          // Windows doesn't slow it down while it has no window in front (Windows only)
     bool suspended = false;          // it runs nothing before Process::resume() (Windows only: elsewhere the start fails)
+    bool endsItself = false;         // it isn't ended when this process is gone: it notices that its input ended (Windows only)
     bool input = false;              // stdin is a pipe fed by Process::write (else NUL)
     std::function<void(const char* data, std::size_t size)> rawOutput;   // set: stdout's bytes as they come, instead of lines
     std::function<void(const char* data, std::size_t size)> rawErrors;   // the same for stderr, which then has its own pipe

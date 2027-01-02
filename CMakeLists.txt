@@ -578,6 +578,8 @@ endif()
 # profile_read - reads a recording's file and PDBs. Not for the IDE's own process: DbgHelp is for one thread at a time, and its
 # debugger uses it. The IDE starts codetools_profile.
 add_library(profile_read STATIC
+    src/profile/machine.cpp
+    include/profile/machine.h
     src/profile/pdbfile.cpp
     src/profile/pdbsymbols.cpp
     src/profile/recording.cpp
@@ -594,6 +596,20 @@ add_executable(codetools_profile src/profiletool/main.cpp)
 target_link_libraries(codetools_profile PRIVATE profile_read)
 if(MSVC)
     target_compile_options(codetools_profile PRIVATE /utf-8)
+endif()
+
+# codetools_collector records a running program for the IDE; profile_sampler is what it does it with, for the tests too.
+add_library(profile_sampler STATIC
+    src/collector/sampler.cpp
+    src/collector/stackwalk.cpp
+    src/collector/stackwalk.h
+    include/profile/sampler.h)
+target_link_libraries(profile_sampler PUBLIC profile PRIVATE winmm)
+add_executable(codetools_collector src/collector/main.cpp)
+target_link_libraries(codetools_collector PRIVATE profile_sampler profile_read)
+if(MSVC)
+    target_compile_options(profile_sampler PRIVATE /utf-8)
+    target_compile_options(codetools_collector PRIVATE /utf-8)
 endif()
 
 # cppbuild - the IDE's builds: a backend per kind of project (CMake: presets, configure, the File API), the VS build
@@ -1220,7 +1236,7 @@ target_include_directories(codetools PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extens
 target_link_libraries(codetools PRIVATE nativeeditcontrols_core mcp cppbuild claudepanel claudeview scripting git remote profile bcrypt)
 target_compile_definitions(codetools PRIVATE CPPTOOLS_PYTHON_DEV_HOME="${CPPTOOLS_PYTHON_HOME}")
 # The bridge MCP clients start lives next to the IDE it launches.
-add_dependencies(codetools codetools_mcp codetools_askpass codetools_profile)
+add_dependencies(codetools codetools_mcp codetools_askpass codetools_profile codetools_collector)
 if(TARGET codetools_agent)
     add_dependencies(codetools codetools_agent)
     get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)

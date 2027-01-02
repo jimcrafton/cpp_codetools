@@ -19,23 +19,19 @@ namespace git
 
 namespace codetools
 {
-    // Records a program's CPU use with Visual Studio's collector and makes a .ctprofile of it. Every step is a child process and takes
-    // up to a few seconds, so all of it is on a thread of its own:
-    //   collector start, update   the session, and that it ends by itself once this process is gone
-    //   (recording)               until finish(), drop() or the limit
-    //   collector stop            the raw recording
-    //   codetools_profile         makes the .ctprofile
+    // Records a program's CPU use and makes a .ctprofile of it: codetools_collector does both, as a child process that a thread of this
+    // one waits for. The collector stops the program's threads for moments, so it is asked to end, not ended: its input says "stop" or
+    // "drop", and it keeps nothing and leaves when the input ends, also when this process is gone.
     // Start, finish, drop and abandon it from one thread.
     class ProfileRecorder
     {
     public:
         struct Job
         {
-            std::filesystem::path collector;   // VSDiagnostics.exe
-            std::filesystem::path converter;   // codetools_profile.exe
+            std::filesystem::path collector;   // codetools_collector.exe
             unsigned long pid = 0;             // a program that waits to be resumed
             std::filesystem::path file;        // the .ctprofile to make
-            std::filesystem::path raw;         // where the raw recording is kept, over the last one
+            unsigned rate = 1000;              // samples for each second of a thread's CPU time
             std::filesystem::path symbols;     // the folder to look for PDBs in first
             std::string preset;                // kept in the file
             std::string note;                  // the same: what to know when reading it
@@ -67,28 +63,27 @@ namespace codetools
         void finish() { ask(Wish::Finish); }
         // Stops recording and keeps nothing.
         void drop() { ask(Wish::Drop); }
-        // This process is closing: ends what is being done, keeps nothing and calls no handler any more. The collector's session ends with
-        // this process. Returns when the thread has ended: at once, or within about 2 s while the session is being started.
+        // This process is closing: ends what is being done, keeps nothing and calls no handler any more. Returns when the collector has
+        // ended: at once, unless it hangs.
         void abandon();
 
     private:
         enum class Wish { None, Finish, Drop };
-        using Lines = std::vector<std::string>;
 
         void ask(Wish wish);
         void run(const Job& job, const Handlers& handlers);
-        Result record(const Job& job, const Handlers& handlers, const std::string& session, const std::filesystem::path& work);
-        void convert(const Job& job, const std::filesystem::path& recording, Result& result);
-        // One child process to its end. `most`: ended after that, 0 for never. Only one without a limit is ended by abandon().
-        int step(const std::vector<std::string>& args, Lines& lines, std::chrono::milliseconds most = std::chrono::milliseconds(0));
-        bool abandoned();
+        Result record(const Job& job, const Handlers& handlers);
 
         std::mutex mutex_;
         std::condition_variable changed_;
         Wish wish_ = Wish::None;
         bool abandoned_ = false;
-        bool canEnd_ = false;      // the step that runs may be ended
-        build::Process step_;
+        bool recording_ = false;   // what the collector said
+        bool stopping_ = false;
+        bool ended_ = false;
+        int code_ = 0;
+        std::vector<std::string> lines_;   // the rest of it
+        build::Process collector_;
         std::thread thread_;       // last: uses the rest
     };
 }

@@ -1,4 +1,5 @@
 // codetools_profile: what a CPU recording says, as tables or JSON (docs/profiler-plan.md).
+#include <profile/machine.h>
 #include <profile/pdbsymbols.h>
 #include <profile/profile.h>
 #include <profile/recording.h>
@@ -215,16 +216,6 @@ void printTable(const Result& result, const std::vector<profile::FunctionRow>& r
     }
 }
 
-// The processor's name and how many threads it runs. Not the computer's name: a profile may be passed on.
-std::string machine() {
-    wchar_t name[128] = {};
-    DWORD size = sizeof(name) - sizeof(wchar_t);
-    ::RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"ProcessorNameString", RRF_RT_REG_SZ, nullptr, name, &size);
-    std::string text = utf8(name);
-    text.erase(text.find_last_not_of(' ') + 1);
-    return text + ", " + std::to_string(::GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)) + " threads";
-}
-
 Result read(const Options& options) {
     Result result;
     if (::_wcsicmp(options.recording.extension().c_str(), L".ctprofile") == 0) {
@@ -270,7 +261,7 @@ int wmain(int count, wchar_t** values) {
             about.preset = options.preset;
             about.commit = options.commit;
             about.note = options.note;
-            about.machine = machine();
+            about.machine = profile::thisMachine();
             profile::saveProfile(result.profile, options.out);
             for (const std::string& problem : result.problems) {
                 std::printf("%s\n", problem.c_str());

@@ -17,7 +17,6 @@
 
 #include <build/bobbackend.h>
 #include <build/cmakebackend.h>
-#include <build/devenv.h>
 
 #include <cmakemodel/model.h>
 
@@ -38,22 +37,15 @@ namespace codetools
     namespace
     {
         constexpr int kMostMinutes = 60;
+        constexpr int kLeastRate = 250;
+        constexpr int kMostRate = 1000;
         constexpr const char* kStoreFolder = "profiles";
 
-        std::filesystem::path converter()
+        std::filesystem::path collector()
         {
             wchar_t buffer[MAX_PATH * 4] = {};
             ::GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(std::size(buffer)));
-            return std::filesystem::path(buffer).parent_path() / "codetools_profile.exe";
-        }
-
-        // Empty: not on this computer.
-        std::filesystem::path findCollector()
-        {
-            const std::filesystem::path studio = build::findVisualStudio();
-            const std::filesystem::path file = studio / "Team Tools" / "DiagnosticsHub" / "Collector" / "VSDiagnostics.exe";
-            std::error_code ec;
-            return !studio.empty() && std::filesystem::exists(file, ec) ? file : std::filesystem::path();
+            return std::filesystem::path(buffer).parent_path() / "codetools_collector.exe";
         }
     }
 
@@ -117,18 +109,10 @@ namespace codetools
         {
             return "open a folder first: its profiles are kept with its settings";
         }
-        if (collector_.empty())
-        {
-            collector_ = findCollector();
-        }
         if (build_->buildsThere())
         {
             return "programs built on " + build_->hostName() + " can't be profiled: only those that run on this computer can" +
                    (build_->picksHost() ? ". Pick This computer in the Build Host toolbar first" : "");
-        }
-        if (collector_.empty())
-        {
-            return "profiling needs Visual Studio with its C++ tools and profiling tools on this computer: VSDiagnostics.exe was not found";
         }
         return {};
     }
@@ -377,11 +361,10 @@ namespace codetools
         asked_->recording.program = program_;
         store_ = ProfileStore(workspace_->privateFolder() / kStoreFolder);
         ProfileRecorder::Job job;
-        job.collector = collector_;
-        job.converter = converter();
+        job.collector = collector();
         job.pid = pid;
         job.file = store_.newFile(program, std::chrono::system_clock::now());
-        job.raw = store_.raw();
+        job.rate = static_cast<unsigned>(Settings::instance().getInt(Settings::kProfileRate, kLeastRate, kMostRate));
         job.symbols = program.parent_path();
         job.preset = built_ ? build_->session().selected() : std::string();
         job.note = profileNote(!built_ || optimized(), hasPdb(program));
@@ -392,7 +375,7 @@ namespace codetools
         handlers.recording = [this, loop]() { loop->post(this, [this]() { recording(); }); };   // withdrawn by shutdown()
         handlers.stopping = [this, loop](bool limit) {
             loop->post(this, [this, limit]() {
-                if (limit)
+                if (stage_ == Stage::Recording)
                 {
                     stage(Stage::Finishing);
                 }

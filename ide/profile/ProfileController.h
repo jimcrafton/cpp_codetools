@@ -105,7 +105,6 @@ namespace codetools
         WorkspaceController* workspace_ = nullptr;
         GitController* git_ = nullptr;
         ProfilePicker picker_;
-        std::filesystem::path collector_;   // VSDiagnostics.exe, once found
         std::string program_;               // its file name
         bool built_ = false;                // it is one of the open folder's targets
         Stage stage_ = Stage::Idle;
