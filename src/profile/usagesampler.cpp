@@ -30,6 +30,7 @@ std::optional<UsagePoint> UsageMeter::add(const UsageReading& reading) {
     point.cores = coresOf(reading.cpuTime - last_->cpuTime, elapsed);
     point.privateBytes = reading.privateBytes;
     point.workingSet = reading.workingSet;
+    point.counts = reading.counts;
     for (const UsageReading::Process& process : reading.processes) {
         std::chrono::nanoseconds before{0};   // one that wasn't there has used all its time since
         for (const UsageReading::Process& earlier : last_->processes) {

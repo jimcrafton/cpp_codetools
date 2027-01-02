@@ -12,6 +12,7 @@
 #include <newui/segmentedcontrol.h>
 #include <newui/utils.h>
 
+#include <algorithm>
 #include <mutex>
 
 namespace codetools
@@ -154,6 +155,8 @@ namespace codetools
             std::lock_guard<std::mutex> lock(g_pendingMutex);
             g_pendingProgram.clear();
         }
+        programLines_ = 0;
+        programDropped_ = 0;
         if (program_ != nullptr)
         {
             program_->inputTraits().setReadOnly(false);
@@ -178,26 +181,60 @@ namespace codetools
         }
         if (program_ != nullptr)
         {
-            appendTo(*program_, programLines);
+            programDropped_ += appendTo(*program_, programLines);
+        }
+        if (!programLines.empty())
+        {
+            const std::size_t first = programLines_;
+            programLines_ += static_cast<std::size_t>(std::count(programLines.begin(), programLines.end(), L'\n'));
+            onProgramLines(*this, programLines, first);
         }
     }
 
-    void OutputController::appendTo(newui::TextControl& view, const std::wstring& lines)
+    void OutputController::showProgramLine(std::size_t line)
     {
-        if (lines.empty())
+        flush();
+        showProgram();
+        if (program_ == nullptr || line < programDropped_)
         {
             return;
         }
+        const std::u16string& text = program_->text();
+        std::size_t start = 0;
+        for (std::size_t at = programDropped_; at < line && start != std::u16string::npos; ++at)
+        {
+            start = text.find(u'\n', start);
+            start += start != std::u16string::npos ? 1 : 0;
+        }
+        if (start == std::u16string::npos || start >= text.size())
+        {
+            return;
+        }
+        const std::size_t end = text.find(u'\n', start);
+        program_->caret().setPosition(newui::text::TextPosition(start));
+        program_->selection().setRange(newui::text::TextRange(start, (end == std::u16string::npos ? text.size() : end) - start));
+    }
+
+    std::size_t OutputController::appendTo(newui::TextControl& view, const std::wstring& lines)
+    {
+        if (lines.empty())
+        {
+            return 0;
+        }
+        std::size_t dropped = 0;
         std::wstring text = newui::toWideString(view.text()) + lines;
         if (text.size() > kMaxChars)
         {
             const std::size_t cut = text.find(L'\n', text.size() - kMaxChars);
-            text.erase(0, cut == std::wstring::npos ? text.size() - kMaxChars : cut + 1);
+            const std::size_t gone = cut == std::wstring::npos ? text.size() - kMaxChars : cut + 1;
+            dropped = static_cast<std::size_t>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(gone), L'\n'));
+            text.erase(0, gone);
         }
         view.inputTraits().setReadOnly(false);
         view.setText(newui::fromWide(text));
         view.inputTraits().setReadOnly(true);
         view.caret().setPosition(newui::text::TextPosition(text.size()));
+        return dropped;
     }
 
     std::string OutputController::tail(std::size_t maxChars)

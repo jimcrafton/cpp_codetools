@@ -557,7 +557,7 @@ TEST(BobBackendTest, ABuildForDebuggingHasDebugInformation) {
     EXPECT_TRUE(steps("plain", true).empty());
 }
 
-// system: "linux": bobc's Linux options, a folder of its own for what is built, and no -g, which bobc refuses there.
+// system: "linux": bobc's Linux options, a folder of its own for what is built, and no -g for a bobc that refuses it there.
 TEST(BobBackendTest, ATargetForLinuxHasItsOwnModulesAndOptions) {
     TempFolder f;
     f.write("bob.json5", R"({ bobc: "bobc.exe", modules: ["lib"], targets: [
@@ -598,6 +598,11 @@ TEST(BobBackendTest, ATargetForLinuxHasItsOwnModulesAndOptions) {
     }
     EXPECT_TRUE(has(plan[0], (out / "libshapes.a").u8string()));
     EXPECT_TRUE(has(plan[1], (out / "app-linux").u8string()));
+    // A bobc that has it: its runtime has the debuggers' script beside it.
+    f.write("bobDebug.py", "");
+    for (const BuildStep& step : steps("app-linux", true)) {
+        EXPECT_TRUE(has(step, "-g"));
+    }
     EXPECT_EQ(backend.outputOf("debug", "app-linux"), out / "app-linux");
     EXPECT_EQ(backend.outputOf("debug", "shapes"), out / "libshapes.a");
     for (const BuildStep& step : steps("app")) {
@@ -608,10 +613,14 @@ TEST(BobBackendTest, ATargetForLinuxHasItsOwnModulesAndOptions) {
 
     const auto later = fs::file_time_type::clock::now() + std::chrono::seconds(10);
     for (const char* name : {"libshapes.a", "shapes.bobi", "app-linux"}) {
-        std::ofstream(out / name) << "x";
+        std::ofstream(out / name) << "x .debug_info gdb.inlined-script.bobDebug";
         fs::last_write_time(out / name, later);
     }
     EXPECT_TRUE(steps("app-linux", true).empty());
+    std::ofstream(out / "app-linux") << "x .debug_info";   // built by a bobc that had no -g for Linux
+    fs::last_write_time(out / "app-linux", later);
+    EXPECT_EQ(steps("app-linux", true).size(), 1u);
+    EXPECT_TRUE(steps("app-linux").empty());
     EXPECT_EQ(steps("app").size(), 2u);
 
     bob::Project p;

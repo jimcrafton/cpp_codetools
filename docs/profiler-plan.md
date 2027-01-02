@@ -295,7 +295,7 @@ Sample-based PGO compiles again using a recorded profile. MSVC announced it in M
 |---|---|---|---|
 | **US-0** (built) | `UsageSampler`, `UsageHistory`, on top of the `Process::usage()` seam; tests | Small | A test program that holds 100 MB and keeps one core busy reads within 5% for both |
 | **US-1** (built) | Panel, model, controller; Ctrl+F5 | Small–medium | A run shows both graphs, children included; reading costs under 0.5% of a core |
-| **US-2** | F5: `processId`, paused shading, events on the axis; `usage_report`; extra counters | Small–medium | Stops are marked; attach works too |
+| **US-2** (built) | F5: `processId`, paused shading, events on the axis; `usage_report`; extra counters | Small–medium | Stops are marked; attach works too |
 | Later | A program on a host: `/proc` readings through `codetools_agent` | Small | |
 
 ### As built (US-0 and US-1, 2026-12-30)
@@ -313,6 +313,21 @@ Sample-based PGO compiles again using a recorded profile. MSVC announced it in M
 - **Setting:** `performance.readingsPerSecond`, 1 to 10, from the next start.
 - **A program that ends before a second reading** has no graph: "ended before it could be measured". A bob uefi target shows QEMU, which runs it.
 - **Cost:** 0.13 ms of CPU a reading for two processes (Debug build), so 0.05% of a core at 4 a second (`cppbuild_tests` prints it).
+
+### As built (US-2, 2027-01-02)
+
+- **`build::ProcessTree`** (new file) reads a program we only have the pid of, with handles to it and its children. Listing all processes costs
+  3 to 6 ms, so it looks for children after 250 ms, then half as often each time down to every 2 s: 0.2% of a core in all. What a child that is
+  found late used before is not put on the moment it is found. `build::ProcessCounter` counts threads, handles, GDI and USER objects.
+- **`DebuggerController`** has `onProgramStarted` (pid), `onProgramRuns` and `onProgramEnded`, whoever drives the debugger: F5, attach, MCP or
+  Python. The pid is left out at the source for a session that isn't this computer's (`dbg::SwitchSession::isHome()`).
+- **The program started last** is shown; the end of an earlier one that still ran changes nothing. Detaching ends the graph: "detached after 12 s".
+- **Pauses** less than 250 ms apart are one, so stepping is one shaded stretch. At most 1,000 pauses (then the closest are joined) and 1,000 marks
+  (then they are only counted).
+- **Marked output:** with Ctrl+F5 the Program tab's lines; with F5 the debugger's console, read on the sampler's thread. A debugged console program
+  has a window of its own, whose text we don't have. Times are up to a reading late.
+- **`usage_report`** has no process ids. Python: `codetools.usage_report()`.
+- **Settings:** `performance.countObjects`, `performance.markOutput`, `performance.openAtStart`.
 
 ## Heap snapshots (HS)
 
@@ -454,7 +469,7 @@ The Performance panel (US-0 to US-2) and heap snapshots (HS-0 to HS-2) have thei
 - **A program without an end** is recorded until `profile_stop` or the limit, and goes on running; `debug.stop` ends it.
 - **Checked with programs of others** (2027-01-01; LULESH and "Ray Tracing in One Weekend", 24 s to 12 minutes): each function's share is within 0.013 percentage points of what `xperf` reads from the same file, work that was made more expensive is found where it was added, and the total is 1 to 2.5% above Windows' CPU time for the process. Recording costs about 1%, in short runs up to 7% (measured while other builds may have run).
 - **Full speed** (`ProcessOptions::fullSpeed`): with Windows' power throttling on, off or left to Windows, the same run took 11.4 to 13.0 s, 5.7 s or 8.4 to 8.9 s of CPU time (three each, taking turns). A recorded program has it turned off. Other work on the computer, such as a build, still makes times differ, by half or more; shares move by a point or two. PF-5 has to compare shares, or several runs taking turns.
-- **Not built:** `profile_compare` (PF-5), `profile_attach` (no command for it in the IDE yet), `usage_report` (US-2).
+- **Not built:** `profile_compare` (PF-5), `profile_attach` (no command for it in the IDE yet).
 - On the two recordings a report has about 10 KB and takes 0.8 s with reading (Debug build), 0.02 s for the next question.
 
 **Order.** US-0 and US-1 first: small, useful at once, and independent of the trace reader. Then PF-0, on its own. PF-1 and PF-2 can run in parallel once the model's header is fixed, PF-2 on recordings from PF-0. PF-3 needs both. PF-4 can follow PF-1 with the plain report. HS-0 can follow PF-0, since it needs the reader's stacks and symbols; HS-1 follows PF-2, for its views.

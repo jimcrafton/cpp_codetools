@@ -517,6 +517,7 @@ namespace CodeToolsVsix
         out.state = snapshot.state;
         out.newStop = newStop;
         out.stop = snapshot.stop;
+        out.processId = session_->isHome() ? snapshot.processId : std::nullopt;
         out.text = describe(snapshot, flat);
         out.stack = snapshot.stack;
         out.breakpoints = snapshot.breakpoints;

@@ -33,6 +33,27 @@ namespace codetools
         return printed("%.1f GB", megabytes / 1024.0);
     }
 
+    std::string countsText(const profile::UsageCounts& counts)
+    {
+        return std::to_string(counts.threads) + (counts.threads == 1 ? " thread, " : " threads, ") + std::to_string(counts.handles) + " handles, " +
+               std::to_string(counts.gdiObjects) + " GDI and " + std::to_string(counts.userObjects) + " USER objects";
+    }
+
+    std::string shortened(const std::string& text, std::size_t bytes)
+    {
+        constexpr std::size_t kDots = 3;
+        if (text.size() <= bytes || bytes < kDots)
+        {
+            return text.size() <= bytes ? text : std::string();
+        }
+        std::size_t end = bytes - kDots;
+        while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80)   // inside a character
+        {
+            --end;
+        }
+        return text.substr(0, end) + "...";
+    }
+
     std::string durationText(std::chrono::seconds time)
     {
         const long long seconds = time.count();

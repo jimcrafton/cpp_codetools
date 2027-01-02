@@ -1173,6 +1173,13 @@ namespace codetools
             {
                 return readOutput(args);
             }
+            if (name == "usage_report")
+            {
+                const long long points = argInt(args, "points", static_cast<long long>(scripting::UsageHost::kDefaultPoints));
+                mcp::JsonReply report;
+                json5::from_string(context_->hosts.usage->usageReport(points > 0 ? static_cast<std::size_t>(points) : 1), report.doc());
+                return report;
+            }
             if (name == "build_configure" || name == "build_run")
             {
                 return startBuild(name, args);

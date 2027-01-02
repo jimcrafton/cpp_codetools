@@ -255,7 +255,7 @@ three levels, set in `settings.json5`, applied in `McpController::call` before d
 
 | Level | Allows |
 |---|---|
-| read-only | `ide_status`, `list_documents`, `read_document`, `list_commands`, `read_output`, `build_presets`, `build_status`, `build_output`, `list_problems`, debugger inspection |
+| read-only | `ide_status`, `list_documents`, `read_document`, `list_commands`, `read_output`, `usage_report`, `build_presets`, `build_status`, `build_output`, `list_problems`, debugger inspection |
 | standard (default) | adds `open_document`, `edit_document`, `format_document` (counts as an `edit_document`), `save_document`, `close_document`, `build_select`, `build_configure`, `build_run`, `build_cancel`, debugger run control and breakpoints |
 | standard | also `run_script` (asked every time, see "Scripts") and `script_cancel`; `script_status` is read-only |
 | standard | also `new_file`, `add_target` and `new_project` (see "Creating"); `project_templates` is read-only |

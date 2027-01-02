@@ -1,5 +1,8 @@
 // remote/copy.h: the copy here of a folder on a host, through the real agent in WSL.
 #include "remotehost.h"
+#include "tempfolder.h"
+
+#include "../src/remote/hostfiles.h"
 
 #include <remote/copy.h>
 #include <remote/sha256.h>
@@ -18,6 +21,11 @@
 #include <mutex>
 #include <string>
 #include <vector>
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 #include <process.h>
 
@@ -125,26 +133,94 @@ protected:
     std::atomic<bool> cancel_{false};
 };
 
+TEST(HostFiles, DevicesAreNoFileNames) {
+    for (const char* bad : {"con", "NUL", "nul.txt", "Aux.tar.gz", "prn", "com0", "COM9.log", "lpt3", "com\xC2\xB9", "COM\xC2\xB2.txt", "com\xC2\xB3.", "LPT\xC2\xB9.a.b", "lpt\xC2\xB2",
+                            "lpt\xC2\xB3", "CONIN$", "conin$", "CONOUT$", "ConOut$.txt", "nul .txt", "a:b", "a\\b", "a ", "a.", "", "a\tb"}) {
+        EXPECT_FALSE(windowsName(bad)) << bad;
+    }
+    for (const char* good : {"console", "conin", "conout", "conin$x", "$conin$", "com", "com10", "com1a", "com\xC2\xB9\xC2\xB9", "com\xC2\xB9x", "com\xE2\x81\xB4", "xcom\xC2\xB9", "lpt\xC2", "x\xC2\xB2.txt",
+                             ".nul", "nul_.txt", " com1", "a b", "\xC3\x89.txt"}) {
+        EXPECT_TRUE(windowsName(good)) << good;
+    }
+}
+
+// Windows itself has the last word on every character there is one unit for.
+TEST(HostFiles, NamesAreFoldedAsWindowsDoes) {
+    using Upcase = WCHAR(NTAPI*)(WCHAR);
+    const auto upcase = reinterpret_cast<Upcase>(reinterpret_cast<void*>(::GetProcAddress(::GetModuleHandleW(L"ntdll.dll"), "RtlUpcaseUnicodeChar")));
+    ASSERT_NE(upcase, nullptr);
+    std::string wrong;
+    std::size_t folded = 0;
+    for (unsigned unit = 1; unit < 0x10000; ++unit) {
+        if (unit >= 0xD800 && unit < 0xE000) {
+            continue;
+        }
+        const std::wstring one(1, static_cast<wchar_t>(unit));
+        const std::wstring upper(1, upcase(one[0]));
+        folded += upper != one ? 1 : 0;
+        if (foldedName(fs::path(one).u8string()) != fs::path(upper).u8string()) {
+            wrong += std::to_string(unit) + " ";
+        }
+    }
+    EXPECT_EQ(wrong, "");
+    EXPECT_GT(folded, 900u);
+    EXPECT_EQ(foldedName("src/\xC3\xA9t\xC3\xA9.TXT"), foldedName("SRC/\xC3\x89T\xC3\x89.txt"));
+    EXPECT_EQ(foldedName(""), "");
+}
+
+// And the disk: two names are one file there exactly when they fold to the same.
+TEST(HostFiles, NamesThatFoldAlikeAreOneFileOnTheDisk) {
+    TempFolder folder("fold");
+    const std::vector<std::pair<std::string, std::string>> pairs{
+        {"a", "A"}, {"\xC3\xA9", "\xC3\x89"}, {"\xCF\x83", "\xCE\xA3"}, {"\xCF\x82", "\xCE\xA3"}, {"\xD0\xB6", "\xD0\x96"}, {"\xC3\x9F", "ss"}, {"\xC3\x9F", "\xE1\xBA\x9E"}, {"\xC4\xB1", "I"},
+        {"i", "\xC4\xB0"}, {"\xE2\x84\xAA", "k"}, {"\xC3\xBF", "\xC5\xB8"}, {"e\xCC\x81", "\xC3\xA9"}, {"\xF0\x90\x90\xA8", "\xF0\x90\x90\x80"}};
+    for (std::size_t i = 0; i < pairs.size(); ++i) {
+        const fs::path place = folder.path() / std::to_string(i);
+        fs::create_directories(place);
+        std::ofstream(place / fs::u8path(pairs[i].first)) << "x";
+        EXPECT_EQ(fs::exists(place / fs::u8path(pairs[i].second)), foldedName(pairs[i].first) == foldedName(pairs[i].second)) << i;
+    }
+}
+
 TEST_F(RemoteCopy, FirstCopyBringsWhatWindowsCanHave) {
     there("git init -q . && mkdir src out && printf one > src/a.cpp && printf 'out/\\n' > .gitignore && printf x > out/a.o && ln -s src/a.cpp link && "
-          "head -c 3000000 /dev/zero > big && printf 1 > Same.txt && printf 2 > same.txt && printf 3 > 'a:b' && printf 4 > nul.txt && printf 5 > $(printf 'bad\\377') && : > empty");
+          "head -c 3000000 /dev/zero > big && printf 1 > Same.txt && printf 2 > same.txt && printf 3 > 'a:b' && printf 4 > nul.txt && printf 5 > $(printf 'bad\\377') && : > empty && "
+          "printf 6 > $(printf 'caf\\303\\211') && printf 7 > $(printf 'caf\\303\\251') && printf 8 > $(printf 'com\\302\\271.txt') && printf 9 > 'CONIN$'");
     HostCopy::Limits limits;
     limits.fileBytes = 1u << 20;
     open(limits);
     const HostCopy::Result result = sync();
-    EXPECT_EQ(sorted(result.fetched), ".gitignore Same.txt empty src/a.cpp");
+    EXPECT_EQ(sorted(result.fetched), ".gitignore Same.txt caf\xC3\x89 empty src/a.cpp");
+    EXPECT_EQ(read("caf\xC3\xA9"), "6") << "the first of the two";
     EXPECT_EQ(read("src/a.cpp"), "one");
     EXPECT_FALSE(here("out"));
     EXPECT_FALSE(here(".git"));
     EXPECT_FALSE(here("link"));
     const std::string notes = all(result.notes);
-    for (const char* said : {"link", "big", "same.txt", "a:b", "nul.txt", "no UTF-8"}) {
+    for (const char* said : {"link", "big", "same.txt", "a:b", "nul.txt", "no UTF-8", "caf\xC3\xA9 / caf\xC3\x89", "com\xC2\xB9.txt", "CONIN$"}) {
         EXPECT_NE(notes.find(said), std::string::npos) << said << " in " << notes;
     }
     EXPECT_TRUE(result.sent.empty());
     EXPECT_TRUE(result.deleted.empty()) << "what was left out isn't deleted there";
     const HostCopy::Result again = sync();
     EXPECT_TRUE(again.fetched.empty() && again.sent.empty() && again.deleted.empty() && again.conflicts.empty());
+}
+
+// One folder here would mix them, and send the mix back.
+TEST_F(RemoteCopy, FoldersThatDifferOnlyInCapitalsAreNotMixed) {
+    there("mkdir -p Src src/deep $(printf '\\303\\211t') $(printf '\\303\\251t') && printf 1 > Src/a.txt && printf 2 > src/b.txt && printf 3 > src/deep/c.txt && "
+          "printf 4 > $(printf '\\303\\211t/a') && printf 5 > $(printf '\\303\\251t/b')");
+    open();
+    const std::string before = there("find . -type f | sort");
+    HostCopy::Result result = sync();
+    EXPECT_EQ(sorted(result.fetched), "Src/a.txt \xC3\x89t/a");
+    EXPECT_NE(all(result.notes).find("the first stays on the host: src/b.txt / Src"), std::string::npos) << all(result.notes);
+    for (int i = 0; i < 2; ++i) {
+        result = sync();
+        EXPECT_EQ(sorted(result.sent) + sorted(result.deleted) + sorted(result.fetched), "");
+    }
+    EXPECT_EQ(there("find . -type f | sort"), before);
+    EXPECT_FALSE(here("Src/b.txt"));
 }
 
 TEST_F(RemoteCopy, WhatChangesOnOneSideReachesTheOther) {
@@ -172,6 +248,24 @@ TEST_F(RemoteCopy, WhatChangesOnOneSideReachesTheOther) {
     EXPECT_EQ(read("a.txt"), "dos");
     EXPECT_FALSE(here("src"));
     EXPECT_TRUE(came.sent.empty() && came.deleted.empty());
+}
+
+// Windows gives writes within some 15 ms the same time: the size and the time alone would miss these.
+TEST_F(RemoteCopy, ChangesOfTheSameSizeRightAfterEachOtherAllArrive) {
+    there("printf 00 > a.txt && printf 00 > b.txt");
+    open();
+    sync();
+    for (int i = 10; i < 40; ++i) {
+        write("a.txt", std::to_string(i));
+        EXPECT_EQ(sorted(send({"a.txt"}).sent), "a.txt") << i;
+    }
+    EXPECT_EQ(there("cat a.txt"), "39");
+    // The same time to the tick, as a quick program would leave it.
+    const fs::file_time_type time = fs::last_write_time(at("a.txt"));
+    write("a.txt", "xy");
+    fs::last_write_time(at("a.txt"), time);
+    EXPECT_EQ(sorted(send({"a.txt"}).sent), "a.txt");
+    EXPECT_TRUE(send({"a.txt"}).sent.empty()) << "once is enough";
 }
 
 TEST_F(RemoteCopy, AFileChangedOnBothSidesWaitsForTheUser) {
@@ -562,6 +656,15 @@ TEST_F(RemoteWatch, NamesWindowsCanNotTellApartAndLimits) {
     EXPECT_NE(all(result.notes).find("Windows can't tell two names apart, so the first stays on the host: A.txt / a.txt"), std::string::npos) << all(result.notes);
     EXPECT_NE(all(result.notes).find("Links stay on the host: link"), std::string::npos) << all(result.notes);
     EXPECT_EQ(read("a.txt"), "one");
+
+    there("mkdir d && printf 1 > d/a");
+    ASSERT_EQ(sorted(receive(told({"d/a"})).fetched), "d/a");
+    there("mkdir D && printf 1 > D/b");
+    result = receive(told({"D/b"}));
+    EXPECT_TRUE(result.fetched.empty()) << "a folder with other capitals";
+    EXPECT_NE(all(result.notes).find("D/b / d"), std::string::npos) << all(result.notes);
+    there("rm -r d D");
+    receive(told({"d/a"}));
 
     there("printf 1 > c1 && printf 1 > c2 && printf 1 > c3");
     const std::vector<Listed> many = told({"c1", "c2", "c3"});

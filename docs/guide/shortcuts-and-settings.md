@@ -111,6 +111,9 @@ Only what you changed needs to be there:
 | `bob.analysisTimeLimit` | `30` | Seconds before a bob check is given up |
 | `debug.breakOnBobTraps`, `debug.breakOnBobContracts` | `true` | Stops the debugger there |
 | `debug.showExternalCode` | `false` | Shows library functions in the call stack |
+| `performance.openAtStart` | `false` | Shows the Performance panel when a program starts |
+| `performance.countObjects` | `false` | Counts threads, handles, GDI and USER objects there. From the next start |
+| `performance.markOutput` | Empty | A regular expression: output lines that match get a mark there. From the next start |
 | `performance.readingsPerSecond` | `4` | How often the Performance panel measures, 1 to 10. From the next start |
 | `performance.longestProfileMinutes` | `5` | Debug > Profile stops recording after this, 1 to 60 |
 | `performance.heatInEditors` | `true` | While a profile is open, shows in the margin what lines and loops cost |

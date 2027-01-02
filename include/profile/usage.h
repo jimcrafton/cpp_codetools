@@ -4,12 +4,21 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace profile {
 
 using Clock = std::chrono::steady_clock;
+
+// Of all its processes together.
+struct UsageCounts {
+    std::uint32_t threads = 0;
+    std::uint32_t handles = 0;
+    std::uint32_t gdiObjects = 0;
+    std::uint32_t userObjects = 0;
+};
 
 // A program and everything it started, at one moment. CPU times count from each process's start.
 struct UsageReading {
@@ -26,6 +35,7 @@ struct UsageReading {
     std::uint64_t privateBytes = 0;
     std::uint64_t workingSet = 0;
     std::vector<Process> processes;        // the running ones
+    std::optional<UsageCounts> counts;     // when they are wanted
 };
 
 // Use between two readings. CPU is in cores in use: 1.8 is one core and most of another.
@@ -43,6 +53,7 @@ struct UsagePoint {
     std::uint64_t privateBytes = 0;
     std::uint64_t workingSet = 0;
     std::vector<Process> processes;
+    std::optional<UsageCounts> counts;
 };
 
 } // namespace profile

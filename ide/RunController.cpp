@@ -662,14 +662,11 @@ namespace codetools
 
     void RunController::runOnHost(Mode mode, const LaunchPlan& plan, const std::string& target)
     {
-        if (mode == Mode::Debug && bobFolder())
-        {
-            say("debugging " + plan.exe.filename().u8string() + " without symbols, so without breakpoints: bobc has no debug information for Linux yet");
-        }
         const LaunchSettings settings = target.empty() ? LaunchSettings() : workspace_->launchSettings(target);
         HostWorkController::Program program;
         program.target = target;
         program.debug = mode == Mode::Debug;
+        program.bob = bobFolder();
         program.exe = plan.exe;
         program.args = splitArguments(plan.args);
         program.env = withOverrides({}, settings.env);   // on top of the host's own, so %NAME% stays as it is

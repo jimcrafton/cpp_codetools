@@ -1,5 +1,6 @@
 #include "remote/elf.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -19,6 +20,7 @@ constexpr std::uint64_t kStringsSize = 10;
 constexpr std::uint64_t kVersionsNeeded = 0x6ffffffe;
 constexpr std::uint64_t kVersionsNeededCount = 0x6fffffff;
 constexpr std::size_t kMaxEntries = 10000;
+constexpr std::size_t kMaxScripts = 1u << 20;
 constexpr std::size_t kMaxFile = std::size_t(1) << 30;
 
 struct Bytes {
@@ -61,6 +63,34 @@ struct Segment {
     std::uint64_t address = 0;
     std::uint64_t size = 0;
 };
+
+// The section .debug_gdb_scripts is a list of entries: a 4 for Python, a name, a line end, the script, a 0.
+std::string bobScriptIn(Bytes bytes) {
+    static const std::string kStart = "\x04gdb.inlined-script.bobDebug\n";
+    const std::uint64_t table = bytes.at(40, 8);
+    const std::uint64_t entrySize = bytes.at(58, 2);
+    const std::uint64_t count = bytes.at(60, 2);
+    const std::uint64_t names = bytes.at(table + bytes.at(62, 2) * entrySize + 24, 8);
+    for (std::uint64_t i = 0; i < count && !bytes.bad; ++i) {
+        const std::uint64_t at = table + i * entrySize;
+        if (bytes.text(names + bytes.at(at, 4)) != ".debug_gdb_scripts" || bytes.bad) {
+            continue;
+        }
+        const std::uint64_t offset = bytes.at(at + 24, 8);
+        const std::uint64_t size = bytes.at(at + 32, 8);
+        if (bytes.bad || size > kMaxScripts || offset > bytes.data.size() || size > bytes.data.size() - offset) {
+            return {};
+        }
+        const std::string all = bytes.data.substr(static_cast<std::size_t>(offset), static_cast<std::size_t>(size));
+        for (std::size_t from = 0, end = 0; (end = all.find('\0', from)) != std::string::npos; from = end + 1) {
+            if (all.compare(from, kStart.size(), kStart) == 0) {
+                return all.substr(from + kStart.size(), end - from - kStart.size());
+            }
+        }
+        return {};
+    }
+    return {};
+}
 
 } // namespace
 
@@ -138,7 +168,36 @@ std::optional<Program> readProgram(const std::filesystem::path& file) {
             library += bytes.at(library + 12, 4);
         }
     }
-    return bytes.bad ? std::nullopt : std::optional<Program>(program);
+    if (bytes.bad) {
+        return std::nullopt;
+    }
+    program.bobScript = bobScriptIn(std::move(bytes));
+    return program;
+}
+
+std::string recordedFolder(const std::filesystem::path& program, const std::filesystem::path& folder) {
+    const std::string wanted = folder.generic_u8string();
+    std::error_code ec;
+    const std::uintmax_t length = std::filesystem::file_size(program, ec);
+    if (ec || length > kMaxFile || wanted.empty()) {
+        return wanted;
+    }
+    std::ifstream in(program, std::ios::binary);
+    const std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+    const auto same = [&lower](char a, char b) { return lower(a) == lower(b); };
+    std::string other;
+    for (auto at = all.begin(); (at = std::search(at, all.end(), wanted.begin(), wanted.end(), same)) != all.end(); ++at) {
+        const auto after = at + static_cast<std::ptrdiff_t>(wanted.size());
+        if (after != all.end() && (*after == '/' || *after == '\0')) {
+            const std::string found(at, after);
+            if (found == wanted) {
+                return wanted;
+            }
+            other = other.empty() ? found : other;
+        }
+    }
+    return other.empty() ? wanted : other;
 }
 
 std::string cannotRun(const Program& program, const HostInfo& host) {

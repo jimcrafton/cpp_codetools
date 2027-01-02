@@ -15,7 +15,8 @@
       desiredSizeOverride: true,
       childViews: [
         { type: "Label", name: "usageProgram", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "WindowText" }, desiredSize: { type: "Size", width: 170, height: 22 }, desiredSizeOverride: true },
-        { type: "Label", name: "usageSummary", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "MutedText" }, layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 22 }, desiredSizeOverride: true }
+        { type: "Label", name: "usageSummary", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Left", textRole: "MutedText" }, layoutParams: { type: "FlexLayoutParams", weight: 1 }, desiredSize: { type: "Size", width: 0, height: 22 }, desiredSizeOverride: true },
+        { type: "Label", name: "usageCounts", text: "", style: { type: "LabelStyle", text: "", textAlignment: "Right", textRole: "MutedText" }, desiredSize: { type: "Size", width: 380, height: 22 }, desiredSizeOverride: true }
       ]
     },
     {

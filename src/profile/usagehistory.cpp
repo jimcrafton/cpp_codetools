@@ -5,6 +5,14 @@
 
 namespace profile {
 
+namespace {
+
+std::uint32_t higher(std::uint32_t a, std::uint32_t b) {
+    return a > b ? a : b;
+}
+
+} // namespace
+
 UsageHistory::UsageHistory(std::size_t capacity) : capacity_(capacity) {
     if (capacity < 2) {
         throw std::runtime_error("UsageHistory::UsageHistory: the capacity is less than 2");
@@ -22,6 +30,7 @@ void UsageHistory::add(const UsagePoint& point) {
     entry.maxCores = point.cores;
     entry.minPrivateBytes = point.privateBytes;
     entry.maxPrivateBytes = point.privateBytes;
+    entry.mostCounts = point.counts;
     entry.points = 1;
     if (point.privateBytes > peakPrivateBytes_) {
         peakPrivateBytes_ = point.privateBytes;
@@ -89,6 +98,15 @@ void UsageHistory::join(Entry& entry, const Entry& later) {
     entry.maxCores = later.maxCores > entry.maxCores ? later.maxCores : entry.maxCores;
     entry.minPrivateBytes = later.minPrivateBytes < entry.minPrivateBytes ? later.minPrivateBytes : entry.minPrivateBytes;
     entry.maxPrivateBytes = later.maxPrivateBytes > entry.maxPrivateBytes ? later.maxPrivateBytes : entry.maxPrivateBytes;
+    if (entry.mostCounts && later.mostCounts) {
+        UsageCounts& most = *entry.mostCounts;
+        most.threads = higher(most.threads, later.mostCounts->threads);
+        most.handles = higher(most.handles, later.mostCounts->handles);
+        most.gdiObjects = higher(most.gdiObjects, later.mostCounts->gdiObjects);
+        most.userObjects = higher(most.userObjects, later.mostCounts->userObjects);
+    } else if (later.mostCounts) {
+        entry.mostCounts = later.mostCounts;
+    }
     entry.points += later.points;
 }
 

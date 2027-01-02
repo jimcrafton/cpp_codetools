@@ -165,5 +165,6 @@ run_command(id: str) -> None
 select_build(preset: str = '', target: str = '') -> None
 targets() -> list[codetools.Target]
 templates() -> list[codetools.ProjectTemplate]
+usage_report(points: int = 60) -> dict
 wait_for_build(timeout: float | None = None) -> codetools.BuildState
 workspace_symbols(query: str, limit: int = 50, timeout: float = 120) -> dict

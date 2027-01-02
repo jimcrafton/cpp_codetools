@@ -3,7 +3,6 @@
 
 #include <filesystem>
 #include <fstream>
-#include <regex>
 #include <string>
 #include <vector>
 
@@ -27,19 +26,11 @@ inline std::string replaceFolder(const std::string& text, const std::string& fro
     return out.append(text, at, std::string::npos);
 }
 
-// Can be a file's name on Windows.
-inline bool windowsName(const std::string& part) {
-    if (part.empty() || part.find_first_of("\\:*?\"<>|") != std::string::npos || part.back() == '.' || part.back() == ' ') {
-        return false;
-    }
-    for (const char c : part) {
-        if (static_cast<unsigned char>(c) < ' ') {
-            return false;
-        }
-    }
-    static const std::regex device("(con|prn|aux|nul|com[0-9]|lpt[0-9])([.].*)?", std::regex::icase);
-    return !std::regex_match(part, device);
-}
+// Can be a file's name on Windows, and not a device.
+bool windowsName(const std::string& part);
+
+// The same for two names, or paths, that NTFS can't tell apart. Only to compare with.
+std::string foldedName(const std::string& name);
 
 // A line for the user: "Links are not sent: a, b and 3 more". None when there are no names.
 inline void note(std::vector<std::string>& notes, const std::vector<std::string>& names, const std::string& what) {

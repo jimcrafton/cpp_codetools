@@ -23,6 +23,8 @@ public:
     // condition may run commands there (expressionsRunCode()) waits at home; heldBack() counts those.
     Result launchOn(std::unique_ptr<IDebugSession> other, const LaunchOptions& options);
     std::size_t heldBack() const;
+    // What is debugged is debugged by the home session.
+    bool isHome() const;
 
     Result launch(const LaunchOptions& options) override;
     Result attach(std::uint32_t pid, const paths::SymbolPath& symbolPath = {}) override;

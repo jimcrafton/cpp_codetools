@@ -85,10 +85,11 @@ BobToolOptions bobToolOptions() {
     return toolOptions();
 }
 
-bool hasBobDebugInfo(const std::filesystem::path& file) {
+bool hasBobDebugInfo(const std::filesystem::path& file, bool linuxProgram) {
     constexpr std::size_t kChunk = 1u << 20;
-    const std::string marks[] = {"RSDS", ".debug$S"};
-    constexpr std::size_t kLongest = 8;
+    const std::vector<std::string> marks = linuxProgram ? std::vector<std::string>{"gdb.inlined-script.bobDebug"}
+                                                        : std::vector<std::string>{"RSDS", ".debug$S", ".debug_info"};   // a PDB's name, an .obj or .lib, a .a
+    constexpr std::size_t kLongest = 27;
     std::ifstream in(file, std::ios::binary);
     std::string text;
     while (in) {
@@ -238,7 +239,7 @@ bool BobBackend::upToDate(const bob::Project& project, const bob::Profile& profi
     if (!exists) {
         return false;
     }
-    if (needsDebugInfo && !hasBobDebugInfo(bob::unitOutput(project, profile, target, unit))) {
+    if (needsDebugInfo && !hasBobDebugInfo(bob::unitOutput(project, profile, target, unit), target.linux && unit.isMain && target.kind != bob::TargetKind::Lib)) {
         return false;
     }
     if (!unit.isMain) {
@@ -361,7 +362,7 @@ bool BobBackend::buildSteps(const std::string& choice, Action action, const std:
             return false;
         }
         // An EFI application or freestanding image isn't started under the debugger.
-        const bool debugTarget = debugging && !t->linux && t->kind != bob::TargetKind::Uefi && t->kind != bob::TargetKind::Freestanding;
+        const bool debugTarget = debugging && (!t->linux || bob::hasLinuxDebugInfo(project, bobc)) && t->kind != bob::TargetKind::Uefi && t->kind != bob::TargetKind::Freestanding;
         const auto hasG = [](const std::vector<std::string>& flags) { return std::find(flags.begin(), flags.end(), "-g") != flags.end(); };
         const bool addG = debugTarget && !hasG(profile->flags) && !hasG(t->flags);
         std::vector<bob::BuildUnit> order;

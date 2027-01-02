@@ -71,6 +71,26 @@ std::optional<HostDebugger> asWanted(const std::vector<HostTool>& tools, const s
     return debugger;
 }
 
+// A word of a gdb or lldb command. Empty: it can't be one.
+std::string quotedWord(const std::string& text) {
+    return text.empty() || text.find_first_of("\"\\\r\n`") != std::string::npos ? std::string() : "\"" + text + "\"";
+}
+
+// As bobc writes a file of the project into a program: D:/code/app/main.bob.
+std::string recordedName(const PathMap& map, const std::string& builtFrom, const std::filesystem::path& file) {
+    const std::string there = map.toRemote(file);
+    return there.empty() ? file.generic_u8string() : builtFrom + there.substr(map.remote().size());
+}
+
+// Empty: not one in the project.
+std::filesystem::path fromRecordedName(const PathMap& map, std::string name) {
+    std::replace(name.begin(), name.end(), '\\', '/');   // lldb gives them back
+    if (name.size() < 3 || name[1] != ':' || name[2] != '/' || name.find(':', 2) != std::string::npos) {
+        return {};
+    }
+    return map.toLocal(map.toRemote(std::filesystem::u8path(name)));   // as the IDE spells the folder
+}
+
 } // namespace
 
 std::vector<HostTool> toolsOn(const std::shared_ptr<Agent>& agent, const std::atomic<bool>& cancel, std::string& problem) {
@@ -154,21 +174,47 @@ std::optional<HostDebugger> chooseDebugger(const std::vector<HostTool>& tools, c
     return debugger;
 }
 
-std::unique_ptr<dbg::DapSession> debugSession(std::shared_ptr<Agent> agent, const HostDebugger& debugger, const std::string& cwd, const std::optional<PathMap>& map,
-                                              std::shared_ptr<dbg::ProgramTerminal> terminal) {
+bool debugsInTerminal(const HostInfo& host) {
+    return host.system != "Darwin";
+}
+
+std::unique_ptr<dbg::DapSession> debugSession(std::shared_ptr<Agent> agent, const HostDebugger& debugger, const DebugPlace& place) {
+    const bool gdb = debugger.adapter == dbg::DapSession::Adapter::Gdb;
     HostProcessOptions process;
     process.args = {debugger.program};
-    if (debugger.adapter == dbg::DapSession::Adapter::Gdb) {
+    dbg::DapSession::Options options;
+    // -iex: before the user's .gdbinit, as gdb takes the first folder that fits.
+    if (gdb && !place.workFolder.empty() && place.workFolder[0] == '/' && place.workFolder.find_first_of("*?[\\:$\"'\r\n") == std::string::npos) {
+        process.args.insert(process.args.end(), {"-iex", "add-auto-load-safe-path " + place.workFolder});
+    }
+    if (place.map && !place.builtFrom.empty()) {
+        const std::string here = quotedWord(place.builtFrom);
+        const std::string there = quotedWord(place.map->remote());
+        if (!here.empty() && !there.empty() && gdb) {
+            process.args.insert(process.args.end(), {"-iex", "set substitute-path " + here + " " + there});
+        } else if (!here.empty() && !there.empty()) {
+            options.initCommands.push_back("settings append target.source-map " + here + " " + there);
+        }
+    }
+    if (const std::string script = quotedWord(place.bobScript); !gdb && !script.empty()) {
+        options.initCommands.push_back("command script import " + script);
+    }
+    if (gdb) {
         process.args.insert(process.args.end(), {"-q", "-i", "dap"});
     }
-    process.cwd = cwd;
-    dbg::DapSession::Options options;
+    process.cwd = place.cwd;
     options.adapter = debugger.adapter;
-    options.terminal = std::move(terminal);
+    options.terminal = place.terminal;
+    options.bob = !place.builtFrom.empty();
     options.connect = [agent = std::move(agent), process]() -> std::unique_ptr<dbg::DapPipe> { return std::make_unique<AgentPipe>(agent, process); };
-    if (map) {
-        options.toHost = [map = *map](const std::filesystem::path& file) { return map.toRemote(file); };
-        options.toLocal = [map = *map](const std::string& file) { return map.toLocal(file); };
+    if (place.map) {
+        options.toHost = [map = *place.map, builtFrom = place.builtFrom](const std::filesystem::path& file) {
+            return builtFrom.empty() ? map.toRemote(file) : recordedName(map, builtFrom, file);
+        };
+        options.toLocal = [map = *place.map](const std::string& file) {
+            const std::filesystem::path mapped = map.toLocal(file);
+            return !mapped.empty() ? mapped : fromRecordedName(map, file);
+        };
     }
     return std::make_unique<dbg::DapSession>(std::move(options));
 }

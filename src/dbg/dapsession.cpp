@@ -559,6 +559,10 @@ struct DapSession::Impl {
                 }
                 ask("set inferior-tty " + name);
             }
+            recordedNames.clear();
+            if (!attaching && options.bob) {
+                ask("tbreak bobMain");
+            }
             sendChanges();
             configured = true;
             send(command, arguments, kStartAnswer);
@@ -576,7 +580,8 @@ struct DapSession::Impl {
             return;
         }
         if (!gdb()) {
-            send("attach", "{\"coreFile\":" + jsonText(core) + (program.empty() ? "" : ",\"program\":" + jsonText(program)) + "}", kStartAnswer);   // finds the program itself
+            send("attach", "{\"coreFile\":" + jsonText(core) + (program.empty() ? "" : ",\"program\":" + jsonText(program)) +
+                (options.initCommands.empty() ? "" : ",\"initCommands\":" + stringList(options.initCommands)) + "}", kStartAnswer);   // finds the program itself
             return;
         }
         // gdb's DAP (15.1) has no request for it. Its listeners would take the core's threads for running ones, and a second core for the program's end.
@@ -1026,8 +1031,12 @@ struct DapSession::Impl {
             }
             f.where.address = f.ip;
             const value source = mcp::jget(frame, "source");
-            if (numberOf(source, "sourceReference").value_or(0) == 0) {
-                f.where.file = localFile(textOf(source, "path"));
+            const std::string path = textOf(source, "path");
+            const std::string recorded = gdb() && options.bob && !path.empty() ? recordedName(path) : std::string();
+            if (isDrivePath(recorded)) {
+                f.where.file = localFile(recorded);
+            } else if (numberOf(source, "sourceReference").value_or(0) == 0) {
+                f.where.file = localFile(path);
             }
             if (!f.where.file.empty()) {
                 f.where.line = smallNumberOf(frame, "line");
@@ -1042,6 +1051,25 @@ struct DapSession::Impl {
     }
 
     // ---- file names ----
+
+    // gdb on Linux takes D:/app/main.bob for a name without a folder: it puts one before it, or finds another main.bob in the current folder.
+    // Asked for once for each name it gives: of the stack's files, its name and the recorded one.
+    std::string recordedName(const std::string& path) {
+        if (recordedNames.find(path) == recordedNames.end()) {
+            const std::string all = ask("python exec(\"f = gdb.newest_frame()\\nn = 0\\nseen = set()\\nwhile f is not None and n < " + std::to_string(kMaxFrames) +
+                ":\\n  s = f.find_sal().symtab\\n  if s is not None and s.filename not in seen:\\n    seen.add(s.filename)\\n    print(s.fullname() + '\\\\t' + s.filename)\\n  f = f.older()\\n  n += 1\")");
+            for (std::size_t start = 0; start < all.size();) {
+                const std::size_t end = all.find('\n', start) == std::string::npos ? all.size() : all.find('\n', start);
+                const std::size_t tab = all.find('\t', start);
+                if (tab < end) {
+                    recordedNames[all.substr(start, tab - start)] = all.substr(tab + 1, end - tab - 1);
+                }
+                start = end + 1;
+            }
+            recordedNames.emplace(path, std::string());
+        }
+        return recordedNames[path];
+    }
 
     std::string hostFile(const std::filesystem::path& file) const {   // any thread
         const std::string mapped = options.toHost ? options.toHost(file) : std::string();
@@ -1253,7 +1281,20 @@ struct DapSession::Impl {
     // ---- values ----
 
     // A stop, a run or another frame: what the debugger numbered is gone, or means something else.
-    void forgetValues() { references.clear(); }
+    void forgetValues() {
+        references.clear();
+        objects.clear();
+    }
+
+    // bob's script gives gdb an object as "Animal @ 0x7ffe90", with nothing in it. True: `expression` is one, and children() finds its fields.
+    bool noteObject(const std::string& expression, const std::string& type, const std::string& shownAs) {
+        const std::size_t at = gdb() && options.bob && !type.empty() && type.back() == '*' ? shownAs.rfind(" @ 0x") : std::string::npos;
+        if (at == std::string::npos) {
+            return false;
+        }
+        objects[expression] = "*(" + type + ")" + shownAs.substr(at + 3);
+        return true;
+    }
 
     // A word of a gdb command.
     static std::string consoleWord(const std::string& text) {
@@ -1314,11 +1355,17 @@ struct DapSession::Impl {
         reply = request("evaluate", arguments + "}");
         if (reply.ok) {
             references[expression] = numberOf(reply.body(), "variablesReference").value_or(0);
+            noteObject(expression, textOf(reply.body(), "type"), textOf(reply.body(), "result"));
         }
         return reply;
     }
 
-    static std::string shown(std::string text, std::uint64_t reference) {
+    std::string shown(std::string text, const std::string& type, std::uint64_t reference) const {
+        // gdb's DAP leaves out the quotes that bob's script asks for.
+        const std::string plain = type.rfind("const ", 0) == 0 ? type.substr(6) : type;
+        if (gdb() && options.bob && reference == 0 && (plain == "string" || plain == "string &") && text != "<not readable>") {
+            return jsonText(text);
+        }
         return text.empty() && reference != 0 ? "{...}" : text;   // gdb has nothing for a struct
     }
 
@@ -1355,7 +1402,7 @@ struct DapSession::Impl {
             const std::uint64_t inside = numberOf(item, "variablesReference").value_or(0);
             v.name = textOf(item, "name");
             v.type = textOf(item, "type");
-            v.value = shown(textOf(item, "value"), inside);
+            v.value = shown(textOf(item, "value"), v.type, inside);
             v.hasChildren = inside != 0;
             v.expression = textOf(item, "evaluateName");
             if (v.expression.empty()) {
@@ -1370,6 +1417,7 @@ struct DapSession::Impl {
                 ways[v.expression] = {parent, v.name};
             }
             types[v.expression] = v.type;
+            v.hasChildren = v.hasChildren || noteObject(v.expression, v.type, v.value);
             out.push_back(std::move(v));
         }
         return {};
@@ -1518,9 +1566,11 @@ struct DapSession::Impl {
     std::uint32_t lastSignal = 0;
     std::optional<std::uint32_t> exitCode;
     std::vector<std::uint64_t> frameIds;                 // the stack's; written under mutex too
+    std::map<std::string, std::string> recordedNames;   // gdb's name for a file, and the one in the program
     std::map<std::string, std::uint64_t> references;     // by expression, at this stop
     std::map<std::string, Path> ways;                    // the way to an expression, for the next stop
     std::map<std::string, std::string> types;
+    std::map<std::string, std::string> objects;      // bob's, for gdb: the object at its address
 
     std::thread worker;   // last
 };
@@ -1608,7 +1658,11 @@ Result DapSession::launch(const LaunchOptions& options) {
         arguments += ",\"stopAtBeginningOfMainSubprogram\":true}";
     } else {
         // lldb would add the variables to its own; gdb starts without any, as LaunchOptions says it.
-        arguments += std::string(impl_->options.terminal ? ",\"runInTerminal\":true" : "") + ",\"stopOnEntry\":true,\"initCommands\":[" + (options.environment.empty() ? "" : "\"settings set target.inherit-env false\"") + "]}";
+        std::vector<std::string> commands = impl_->options.initCommands;
+        if (!options.environment.empty()) {
+            commands.push_back("settings set target.inherit-env false");
+        }
+        arguments += std::string(impl_->options.terminal ? ",\"runInTerminal\":true" : "") + ",\"stopOnEntry\":true,\"initCommands\":" + stringList(commands) + "}";
     }
     const Result claimed = impl_->claim();
     if (claimed.ok) {
@@ -1892,6 +1946,15 @@ Result DapSession::children(const std::string& expression, std::vector<Variable>
         out.clear();
         std::uint64_t reference = 0;
         const Result found = impl->referenceOf(expression, reference);
+        if (const auto object = impl->objects.find(expression); found.ok && reference == 0 && object != impl->objects.end()) {
+            const std::string atAddress = object->second;
+            // Where the address is all there is, as for an object in an array.
+            for (const std::string& itself : {Impl::composed(expression, "*", "value"), atAddress}) {
+                if (impl->referenceOf(itself, reference).ok && reference != 0) {
+                    return impl->list(reference, itself, out, maxChildren);
+                }
+            }
+        }
         return !found.ok || reference == 0 ? found : impl->list(reference, expression, out, maxChildren);
     });
 }
@@ -1906,7 +1969,7 @@ EvalResult DapSession::evaluate(const std::string& expression) {
         if (reply.ok) {
             const value body = reply.body();
             result.type = textOf(body, "type");
-            result.value = Impl::shown(textOf(body, "result"), numberOf(body, "variablesReference").value_or(0));
+            result.value = impl->shown(textOf(body, "result"), result.type, numberOf(body, "variablesReference").value_or(0));
         }
         return Result{};
     });

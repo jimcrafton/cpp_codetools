@@ -55,7 +55,8 @@ Conditional breakpoints, breakpoints on data, threads, memory and disassembly ha
 
 ## See CPU and memory
 
-**View > Performance** graphs what a program started with Ctrl+F5 uses while it runs, together with the programs it starts:
+**View > Performance** graphs what a program uses while it runs, together with the programs it starts. It follows the one you started last,
+with F5, Ctrl+F5 or **Debug > Attach to Process...**:
 
 - **CPU**, in processor cores in use: 1.8 is one core and most of another.
 - **Memory**, as private bytes: what the program has asked for. Below it are the working set (what is in RAM now) and the peak.
@@ -63,7 +64,21 @@ Conditional breakpoints, breakpoints on data, threads, memory and disassembly ha
 Point at a graph to read both values at that time. The table lists each process; `conhost.exe` is what Windows adds to a console program. Every run is recorded from its start, also while the panel is
 closed, and stays until the next start. After an hour older parts get coarser, but short peaks stay visible. A program that ends within a moment
 can't be measured. If you start a program while you look at this panel, codetools comes back to it after the build; otherwise it shows the
-program's output. Programs you debug (F5) or run on a host aren't shown yet.
+program's output. Programs on a host aren't shown yet.
+
+Marks on the time axis say what happened. Point at one to read it, click it to go there:
+
+- **Circle:** a breakpoint. **Triangle:** an exception or a bob trap. A click opens the line.
+- **Square:** a line the program printed that matches your pattern. Set it in **Options > Performance > Mark output lines**, such as
+  `error|loaded`. With Ctrl+F5 that is the text in Output's Program tab; with F5, the Debug panel's console (`OutputDebugString`), because a
+  debugged console program has a window of its own.
+
+Shaded time is when the debugger held the program, so a flat line there isn't idling. Options can also show threads, handles, GDI and USER
+objects, and bring the panel to the front whenever a program starts.
+
+codetools looks for the programs a debugged program starts every two seconds, and more often at first. One that ends sooner can be missed.
+
+Ask Claude about it, such as "does memory keep growing while this runs?": it reads the same numbers.
 
 ## See where a program spends its time
 
@@ -160,8 +175,9 @@ bob.json5**. F5 works as in C++: breakpoints and stepping are on bob lines, and 
 If the folder also has a `CMakeLists.txt`, CMake builds it.
 
 A target can be a program for Linux: `{ name: "hello-linux", main: "hello.bob", system: "linux" }`. It is built here, into `linux/` in the output
-folder, and runs on a Linux host (below). bobc has no debug information for Linux yet, so `-g` is left out. The runtime for Linux is looked for beside
-bobc and in bob's `linux-release` build; `linuxRuntime: "<folder>"` names another.
+folder, and runs on a Linux host (below). The runtime for Linux is looked for beside
+bobc and in bob's `linux-release` build; `linuxRuntime: "<folder>"` names another. Debugging it takes a bobc and a runtime with `-g` for Linux: then
+`bobDebug.py` is beside `libbobrt.a`. With an older one `-g` is left out.
 
 ## Linux hosts
 
@@ -196,7 +212,7 @@ codetools asks whether it may save into that folder. It then works on a copy on 
   them. A file with unsaved edits stays as it is, and its tab says *changed on Dev box too*: save it to merge both, or close it without saving to get the host's.
   After a lost connection everything is compared once you connect again. codetools doesn't connect again by itself.
 - Deleting more than 20 files at once, or all there are, is asked about before they are deleted there.
-- **What stays on the host:** what git ignores, `.git`, links, submodules, files over 10 MB, and names Windows can't have. Output lists them. New files here
+- **What stays on the host:** what git ignores, `.git`, links, submodules, files over 10 MB, and names Windows can't have or can't tell apart (`Src` and `src`). Output lists them. New files here
   that git ignores there, and build folders, aren't sent. Above 50,000 files or 1 GB it asks first.
 - **Build, F5 and Ctrl+F5** work in that folder itself, for a CMake project. Nothing is pushed: what you changed goes there first, and a file that was changed
   on both sides has to be merged before the build starts. There is no Build Host to pick, as this computer doesn't build it; without a connection,
@@ -216,16 +232,17 @@ in the background; Output says when it is done. Go to Definition opens those cop
 
 **F5 and Ctrl+F5 on the host.** With the host picked in the Build Host toolbar they build there and start the program there. A Linux program built
 here is sent and started there too, while you are connected. Breakpoints, stepping, the call stack, locals and watches work on your files here. The
-debugger is the host's own: `lldb-dap` 20 or later, else `gdb` 14 or later; install the package `lldb` or `gdb` there. To pick another, use
+debugger is the host's own: `lldb-dap` 20 or later, else `gdb` 14 or later; install the package `lldb` or `gdb` there, or Xcode on a Mac. To pick another, use
 **Options > Remote Hosts > Debuggers**: `Dev box = gdb; Ubuntu = /opt/llvm/bin/lldb-dap`.
 
 - **Launch Settings...** give the arguments, variables and working folder (one inside the project). A program with a window needs the host's
   `DISPLAY` or `WAYLAND_DISPLAY` there, such as `DISPLAY=:0`.
 - The program runs in the **Terminal** panel's Program tab, where you type to it. Ctrl+C there ends it; under the debugger it stops it, as Break does.
   Closing the tab ends the program. With **Options > Remote Hosts > Run programs in the Terminal panel** off, what it prints is in the Debug panel's
-  console (F5) or Output's Program tab (Ctrl+F5), and it gets no input.
+  console (F5) or Output's Program tab (Ctrl+F5), and it gets no input. On a Mac, F5 always works that way.
 - Attach, Open Crash Dump... and Start Debugging... are for this computer. A program started by F5 there can't be detached.
-- bob programs run there, but without breakpoints until bobc writes debug information for Linux.
+- A bob program for Linux is debugged there too, with breakpoints in your files here. Strings, arrays and objects are shown as bob shows them; the
+  sources needn't be on the host. In a core dump of one, that takes gdb: with lldb they are plain memory.
 - Only you can start something on the host. Claude and scripts can look at the stopped program and step it. With lldb, evaluating expressions and
   conditional breakpoints need the full MCP policy, because lldb can run commands there; a breakpoint that already has a condition is left out.
 

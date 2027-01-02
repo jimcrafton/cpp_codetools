@@ -1,6 +1,7 @@
 // The debugger for a program on a host: which one, and dbg::DapSession over it (docs/remote-host-plan.md, RH-4).
 #pragma once
 
+#include "remote/host.h"
 #include "remote/process.h"
 
 #include <dbg/dapsession.h>
@@ -36,10 +37,20 @@ std::string debuggerSetting(const std::string& setting, const std::string& host)
 // wanted: debuggerSetting(), taken whatever its version is. Else lldb-dap, the newest that will do, else gdb. nullopt: none, and what to install.
 std::optional<HostDebugger> chooseDebugger(const std::vector<HostTool>& tools, const std::string& wanted, std::string& error);
 
-// terminal: where the program runs; nullptr: it has none, and gets no input.
-// map: the project, for a program built there. nullopt: one built here, whose debug information has this computer's file names.
-std::unique_ptr<dbg::DapSession> debugSession(std::shared_ptr<Agent> agent, const HostDebugger& debugger, const std::string& cwd, const std::optional<PathMap>& map,
-                                              std::shared_ptr<dbg::ProgramTerminal> terminal = nullptr);
+// Not on a Mac: lldb-dap starts a copy of itself in the terminal and attaches to it, and macOS refuses that for Xcode's (no get-task-allow).
+bool debugsInTerminal(const HostInfo& host);
+
+struct DebugPlace {
+    std::string cwd;                // the debugger's
+    std::optional<PathMap> map;     // the project here, and its files there
+    // A bob program built here: the project's folder as its debug information spells it, "D:/code/app" (recordedFolder). Breakpoints go by those
+    // names, as the files needn't be there; the debugger is told where they are if they have been pushed. Empty: not one.
+    std::string builtFrom;
+    std::string workFolder;         // gdb runs the scripts inside programs in this folder, and in no other it doesn't trust by itself. Empty: none
+    std::string bobScript;          // bobDebug.py there, for lldb: Program::bobScript. Empty: none
+    std::shared_ptr<dbg::ProgramTerminal> terminal;   // where the program runs; nullptr: it has none, and gets no input
+};
+std::unique_ptr<dbg::DapSession> debugSession(std::shared_ptr<Agent> agent, const HostDebugger& debugger, const DebugPlace& place);
 
 // The host's own variables with `changes` put in, as dbg::LaunchOptions has them. Blocking. Empty, with `error`: they can't be read.
 std::vector<std::string> hostEnvironment(const std::shared_ptr<Agent>& agent, const std::string& cwd, const std::vector<std::pair<std::string, std::string>>& changes,

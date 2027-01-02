@@ -92,6 +92,13 @@ namespace codetools
         newui::Delegate<DebuggerController, const scripting::DebugStop&> onStopped;
         // resume() let it go on; a step doesn't say so.
         newui::Delegate<DebuggerController> onContinued;
+        // For who measures the program (ProgramUsageController). It is debugged from now on, whoever started or attached to it: its pid. Never for
+        // one on another computer or a dump.
+        newui::Delegate<DebuggerController, unsigned long> onProgramStarted;
+        newui::Delegate<DebuggerController> onProgramRuns;     // after a stop, whoever let it go on
+        newui::Delegate<DebuggerController> onProgramEnded;    // or is no longer debugged; once for each start
+        // The last onStopped's.
+        dbg::StopKind stopKind() const { return stopKind_; }
         static std::string stopReason(const dbg::StopInfo& stop);
 
     protected:
@@ -99,6 +106,7 @@ namespace codetools
 
     private:
         void begun(const char* what, const dbg::Result& result);   // a launch, an attach or a dump
+        void followProgram(const CodeToolsVsix::DebugController::Report& report);
         void sayWhyItEnded();   // when it wasn't the program's own end
         void sayRefusal(const dbg::Result& result);   // of a step or Continue, in the status line
         dbg::Result started(const dbg::Result& result, const dbg::LaunchOptions& options, const std::string& target);
@@ -118,6 +126,9 @@ namespace codetools
         bool wasIdle_ = true;
         dbg::SessionState shownState_ = dbg::SessionState::Idle;   // as last reported
         std::optional<Launch> launched_;
+        std::optional<std::uint32_t> program_;   // as onProgramStarted said
+        dbg::StopKind stopKind_ = dbg::StopKind::None;
+        bool programPaused_ = false;
         newui::Button* askClaude_ = nullptr;
     };
 }

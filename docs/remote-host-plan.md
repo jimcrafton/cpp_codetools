@@ -204,8 +204,8 @@ Details that will bite otherwise:
   output in the IDE, and end it with Stop. It is for any Linux program built here, not only bob's. The agent reports the host's libc version, and a
   program that needs a newer one is refused before it is sent (bob needs glibc 2.34).
 - **RH-3, build on the host:** C++ first. bob joins when `bobc` runs on Linux.
-- **RH-4, debug:** the debugger starts the pushed program, and source paths in its debug information are Windows paths, so `PathMap` leaves them
-  alone. bob needs `bobc -g` for Linux (LX-18).
+- **RH-4, debug:** the debugger starts the pushed program, and the source paths in its debug information are Windows paths: see "bob programs
+  under the debugger" below.
 
 bob's Linux port is moving fast (2026-12-29: almost complete, says the user): read its `docs/porting.md`, "Linux port status", again at the start of
 RH-2, RH-3 and RH-4.
@@ -274,8 +274,22 @@ A program ended by a signal has the exit code 128 + signal, as in a shell.
 the full level there (`IDebugSession::expressionsRunCode()`). A conditional breakpoint set earlier is left out on the host, because Claude may have set
 it. gdb is told not to call functions (`may-call-functions off`), and `$_shell` is refused, so nothing changes there.
 
-bob: LX-18 to LX-20 in its `docs/porting.md` (debug information for Linux, gdb, lldb) were not started on 2026-12-30, so a bob program can run on
-the host but not be debugged there yet.
+**bob programs under the debugger** (2027-01-02; needs a bob with `-g` for Linux, tried with its `linux-debug` branch):
+
+- **Is it a bob program?** `bobc -g` puts bob's own script, `bobDebug.py`, into the program for gdb (section `.debug_gdb_scripts`, entry
+  `gdb.inlined-script.bobDebug`). `readProgram()` looks for that, so no name or setting is involved, and the script always fits the program.
+- **lldb-dap** gets that same text as `debug/bob/bobDebug.py` in the project's work folder, and `command script import` in `initCommands`.
+- **gdb** gets `add-auto-load-safe-path <the project's work folder>`, and no other folder, and then runs the script in the program itself.
+- **Source names.** Breakpoints are set by the names bobc recorded (`D:/code/app/main.bob`), so they work without the sources there. The debuggers
+  compare capitals, so the project's folder is spelled as it is in the program (`recordedFolder()`). `substitute-path` and `target.source-map` lead to
+  the pushed copy, for the debuggers' own `list`. A stop's file may come back as either name, and is the file here.
+- **gdb on Linux takes `D:/...` for a name without a folder.** It puts one before it, or finds a file of the same name in the current folder. So
+  `DapSession` asks it for the recorded names of the stack's files (`Options::bob`).
+- **gdb and bob's values.** Its DAP leaves out a string's quotes and gives an object as `Animal @ 0x...` with nothing inside; `DapSession` adds both.
+  A bob program has no `main` for gdb to stop at first: `tbreak bobMain`.
+- **Not in it:** a core dump with lldb doesn't get the script, as the program isn't known here then. bob's traps are shown as the signal they end with.
+- **Tests:** `unittests/test_remote_bob_debug.cpp`, in WSL with gdb 15.1, lldb-dap 20.1.2 and 23.1.8. `CPPCODETOOLS_BOB_LINUX_ROOT` names the bob
+  checkout for them (default: `CPPCODETOOLS_BOB_ROOT`); without `-g` for Linux there they are skipped.
 
 The debugger GUI tests ran on 2026-12-30 after the interface change: all 13 passed.
 Remote hosts so far were
@@ -343,7 +357,8 @@ A third way, running the index and clangd on the host, needs LLVM in the agent f
 - First copy with `tar`, as RH-5 does. Measured in WSL for 5,000 files (40 MB): listing 0.01 s, hashing 0.16 s, packing 0.1 s. Writing them here
   took RH-5 4 to 6 s for as many. Above 50,000 files or 1 GB it asks before going on.
 - A manifest keeps, for each file, the hash both sides last had in common. Everything below is decided by it.
-- Names that Windows can't have, or that differ only in capitals, are listed and not copied.
+- Names that Windows can't have (devices too, with `COM` and a superscript digit, `CONIN$`), or files and folders that differ only in capitals by NTFS's
+  rules, are listed and not copied (`src/remote/hostfiles.cpp`).
 
 **Saving**
 
@@ -475,7 +490,11 @@ and 20 deletions; 6a to 6d first, git on the host (6e) after them.
 `agent_tests` pass on a Mac with macOS 26.7 (watching is by looking every few seconds there, and `contains()` knows only the process group). Since
 then the build makes `<bin>/agents/codetools_agent-macos-arm64` (`cmake/agent.cmake`) where it finds zig, which `tools/zig/requirements.txt` pins and explains;
 the target `agent_tests_mac` makes the tests, to be copied to a Mac and run there. The IDE connects to one.
-Not tried: building, running and debugging there. Xcode's `lldb-dap` isn't on the PATH, so it isn't found: Options, Remote Hosts, Debuggers names it.
+Building and running there work (2027-01-01). Xcode's `lldb-dap` isn't on the PATH: the agent asks `xcode-select -p`. F5 with the Terminal panel failed there
+("Failed to attach to the target process") with developer mode on. Likely cause: lldb-dap attaches to a copy of itself, and Xcode's has no
+`get-task-allow`. So F5 on a Mac doesn't use the Terminal panel (`debugsInTerminal`); with that, F5 stops at a breakpoint
+and shows the variables (macOS 26.7, Xcode 26.6, 2027-01-01). Not tried: gdb or another LLVM's `lldb-dap` there, core dumps, the editors' headers.
+Developer mode must be on (`sudo DevToolsSecurity -enable`): over ssh nobody can answer macOS's question.
 
 ## Security (extends `ide-mcp-security.md`)
 

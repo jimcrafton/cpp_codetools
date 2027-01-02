@@ -368,6 +368,7 @@ namespace codetools
         context_.hosts.classes = classHost;
         context_.hosts.symbols = symbolHost;
         context_.hosts.git = gitHost;
+        context_.hosts.usage = usage_;
         context_.hosts.undo = classHost;
         context_.hosts.scripts = scripting_;
         context_.hosts.designer = designerHost;
@@ -402,7 +403,7 @@ namespace codetools
         goTo_->bind(context_, *quickPick_, *references_, *explorer_, { cpp_, bob_ });
         findInFiles_->bind(context_, *references_, *explorer_);
         debugger_->bind(context_);
-        usage_->bind(context_, *run_);
+        usage_->bind(context_, *run_, *debugger_);
         mcp_->bind(context_);
         claude_->bind(context_);
         WorkspaceController::Parts parts;

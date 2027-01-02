@@ -3,7 +3,9 @@
 #include "IdeContext.h"
 
 #include <newui/controllers.h>
+#include <newui/delegate.h>
 
+#include <cstddef>
 #include <string>
 
 namespace newui
@@ -40,6 +42,10 @@ namespace codetools
         void showProgram();
         // The Program tab is the one the panel has when it is next looked at.
         void selectProgram();
+        // Lines that were added to the Program tab; `first` counts those since clearProgram() (0: the command line).
+        newui::Delegate<OutputController, const std::wstring&, std::size_t> onProgramLines;
+        // Brings that line of the Program tab up, selected; only the tab when it has been dropped.
+        void showProgramLine(std::size_t line);
         // The last maxChars characters of the IDE tab (lines still queued are moved in first).
         std::string tail(std::size_t maxChars);
 
@@ -48,10 +54,12 @@ namespace codetools
 
     private:
         void flush();
-        static void appendTo(newui::TextControl& view, const std::wstring& lines);
+        static std::size_t appendTo(newui::TextControl& view, const std::wstring& lines);   // how many were dropped for them
         void selectTab();
 
         IdeContext* context_ = nullptr;
+        std::size_t programLines_ = 0;     // since clearProgram()
+        std::size_t programDropped_ = 0;   // the first of them, no longer in the tab
         // Owned by the panel's view tree.
         newui::SegmentedControl* tabs_ = nullptr;
         newui::ScrollView* textScroll_ = nullptr;

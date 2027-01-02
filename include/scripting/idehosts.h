@@ -583,6 +583,17 @@ namespace scripting
         std::string function;
     };
 
+    // The Performance panel's numbers: the program that was started last. Main thread.
+    class UsageHost
+    {
+    public:
+        virtual ~UsageHost() = default;
+        static constexpr std::size_t kDefaultPoints = 60;
+        static constexpr std::size_t kMostPoints = 500;
+        // A JSON object, as the usage_report tool's; the run in `points` steps at most.
+        virtual std::string usageReport(std::size_t points) = 0;
+    };
+
     // Something that happened in the IDE, for codetools.on()'s handlers. Its value is build, stop or else path.
     struct ScriptEvent
     {
@@ -761,6 +772,7 @@ namespace scripting
         CreateHost* create = nullptr;
         TerminalHost* terminal = nullptr;
         ProfileHost* profiles = nullptr;
+        UsageHost* usage = nullptr;
     };
 
     // What the `codetools` module's calls go to; {} takes them away again (a script's calls then raise codetools.Error).

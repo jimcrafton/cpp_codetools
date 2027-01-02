@@ -106,6 +106,8 @@ std::filesystem::path unitInterface(const Project& project, const Profile& profi
 // The folder with bob's runtime for Linux: bob.json5's "linuxRuntime", else bobc's own folder, else bob's linux-release build beside
 // bobc's. Empty: none; `looked` says where it looked.
 std::filesystem::path findLinuxRuntime(const Project& project, const std::filesystem::path& bobc, std::string& looked);
+// bobc takes -g for Linux: bob builds since then have bobDebug.py beside that runtime. An older bobc refuses it.
+bool hasLinuxDebugInfo(const Project& project, const std::filesystem::path& bobc);
 
 // Where bobc is: bob.json5's "bobc", else <bobRoot>\out\build\x64-release\bin\bobc.exe (then x64-debug) for the IDE's
 // bob root option and then the BOB_ROOT environment variable, else bobc.exe on PATH. `looked` says where it looked.

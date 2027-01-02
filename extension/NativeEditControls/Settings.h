@@ -96,6 +96,12 @@ namespace CodeToolsVsix
         static constexpr Def kBreakOnBobContracts{ "CodeTools.debug.breakOnBobContracts", "true" };
         static constexpr Def kShowExternalCode{ "CodeTools.debug.showExternalCode", "false" };
 
+        // The Performance panel (codetools IDE): it also counts threads, handles, GDI and USER objects; lines of the program's output that match
+        // this regular expression get a mark (empty: none); it comes to the front when a program starts.
+        static constexpr Def kPerformanceCounts{ "CodeTools.performance.countObjects", "false" };
+        static constexpr Def kPerformanceMarks{ "CodeTools.performance.markOutput", "" };
+        static constexpr Def kPerformanceOpens{ "CodeTools.performance.openAtStart", "false" };
+
         // The Performance panel (codetools IDE): readings a second of the running program's CPU and memory, 1..10.
         static constexpr Def kPerformanceReadings{ "CodeTools.performance.readingsPerSecond", "4" };
         // Debug > Profile (codetools IDE): a recording ends by itself after this many minutes, 1..60.

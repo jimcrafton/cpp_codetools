@@ -42,6 +42,10 @@ std::size_t SwitchSession::heldBack() const {
     return heldBack_;
 }
 
+bool SwitchSession::isHome() const {
+    return current().session == home_;
+}
+
 Snapshot SwitchSession::shown(const Current& from, Snapshot snapshot) {
     snapshot.version += from.version;
     snapshot.stops += from.stops;

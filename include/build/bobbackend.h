@@ -81,6 +81,7 @@ private:
 };
 
 // Whether a file bobc wrote was built with -g: an image names its PDB, a module's .lib holds CodeView sections.
-bool hasBobDebugInfo(const std::filesystem::path& file);
+// linuxProgram: a whole one, not a module. bob's runtime may have debug information of its own in it, so the debuggers' script is looked for.
+bool hasBobDebugInfo(const std::filesystem::path& file, bool linuxProgram = false);
 
 } // namespace build

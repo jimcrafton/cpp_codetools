@@ -87,6 +87,26 @@ bool runFor(const build::ProcessOptions& options, int seconds, std::vector<std::
     return exitCode == 0;
 }
 
+std::filesystem::path findTool(const std::string& name, const build::Environment& env, const std::atomic<bool>* killed) {
+    static constexpr int kSeconds = 5;
+    const std::filesystem::path found = build::findOnPath(name, env);
+    // Not xcrun: without Xcode it opens a window that offers to install it.
+    const std::filesystem::path asks = found.empty() && name == "lldb-dap" ? build::findOnPath("xcode-select", env) : std::filesystem::path();
+    if (asks.empty()) {
+        return found;
+    }
+    build::ProcessOptions options;
+    options.args = {asks.string(), "-p"};
+    options.env = env;
+    std::vector<std::string> lines;
+    if (!runFor(options, kSeconds, lines, killed) || lines.empty() || lines.front().empty() || lines.front()[0] != '/') {
+        return {};
+    }
+    const std::filesystem::path file = std::filesystem::path(lines.front()) / "usr" / "bin" / name;
+    std::error_code error;
+    return std::filesystem::is_regular_file(file, error) && ::access(file.c_str(), X_OK) == 0 ? file : std::filesystem::path();
+}
+
 build::Environment loginEnvironment() {
     static constexpr int kSeconds = 5;
     build::Environment env = build::currentEnvironment();
@@ -404,7 +424,7 @@ void ToolsJob::run() {
     for (const std::vector<std::string>& names : tools()) {
         asked.emplace_back([this, &names]() {
             for (const std::string& name : names) {
-                const std::filesystem::path path = build::findOnPath(name, env_);
+                const std::filesystem::path path = findTool(name, env_, &killed_);
                 if (path.empty()) {
                     continue;
                 }

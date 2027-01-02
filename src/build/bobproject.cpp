@@ -497,6 +497,13 @@ std::filesystem::path findLinuxRuntime(const Project& project, const std::filesy
     return {};
 }
 
+bool hasLinuxDebugInfo(const Project& project, const std::filesystem::path& bobc) {
+    std::string looked;
+    const std::filesystem::path runtime = findLinuxRuntime(project, bobc, looked);
+    std::error_code ec;
+    return !runtime.empty() && std::filesystem::is_regular_file(runtime / "bobDebug.py", ec);
+}
+
 std::vector<std::string> bobcCommand(const Project& project, const std::filesystem::path& bobc, const Profile& profile,
                                      const Target& target, const BuildUnit& unit) {
     if (const Target* dll = unit.isMain ? nullptr : project.dllFor(target, unit.unit)) {
@@ -525,8 +532,9 @@ std::vector<std::string> bobcCommand(const Project& project, const std::filesyst
     for (const std::filesystem::path& folder : project.moduleFolders) {
         args.push_back("--module-path=" + folder.u8string());
     }
+    const bool takesG = !target.linux || hasLinuxDebugInfo(project, bobc);
     for (const std::string& flag : profile.flags) {
-        if (!target.linux || flag != "-g") {   // bobc has no debug info for Linux yet (LX-18), and refuses it
+        if (takesG || flag != "-g") {
             args.push_back(flag);
         }
     }

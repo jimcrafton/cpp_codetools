@@ -14,6 +14,8 @@
 
 #include <Settings.h>
 
+#include <build/bobproject.h>
+
 #include <remote/cmakebackend.h>
 #include <remote/debuggers.h>
 #include <remote/elf.h>
@@ -28,6 +30,7 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <system_error>
 #include <utility>
 
@@ -214,6 +217,11 @@ namespace codetools
         using Settings = CodeToolsVsix::Settings;
         const std::string wanted = wantedDebugger(host);
         program.inTerminal = Settings::instance().getBool(Settings::kRemoteInTerminal);
+        if (program.inTerminal && program.debug && !remote::debugsInTerminal(hosts_->info()))
+        {
+            program.inTerminal = false;
+            OutputController::append("run: macOS doesn't let lldb-dap debug in the Terminal panel: what " + name + " prints is in the Debug console, and it gets no input");
+        }
         if (program.inTerminal && program.debug)
         {
             program.env.emplace("TERM", "xterm-256color");   // the agent gives it to what it starts itself
@@ -238,11 +246,14 @@ namespace codetools
                 return true;
             }
             context_->status("Starting the debugger on " + host + "...");
-            start([this, agent = hosts_->agent(), info = hosts_->info(), program, host, wanted, options, source]() { return prepareDebug(agent, info, host, wanted, program, options, source); });
+            remote::DebugPlace place;
+            place.cwd = hosts_->info().home;
+            place.map.emplace(workspace_->folder(), source);
+            start([this, agent = hosts_->agent(), info = hosts_->info(), program, host, wanted, options, place]() { return prepareDebug(agent, info, host, wanted, program, options, place, {}); });
             return true;
         }
         context_->status("Sending " + name + " to " + host + "...");
-        start([this, agent = hosts_->agent(), info = hosts_->info(), folder = workspace_->folder(), program, host, area, work, there, name, wanted]() -> std::function<void()> {
+        start([this, agent = hosts_->agent(), info = hosts_->info(), folder = workspace_->folder(), program, host, area, work, workThere = workFolder(), there, name, wanted]() -> std::function<void()> {
             remote::PushResult result;
             const std::optional<remote::Program> needs = remote::readProgram(program.exe);
             result.error = needs ? remote::cannotRun(*needs, info)
@@ -286,10 +297,23 @@ namespace codetools
             std::function<void()> debug;
             if (program.debug && result.error.empty() && result.conflicts.empty())
             {
-                debug = prepareDebug(agent, info, host, wanted, program, options, {});
+                remote::DebugPlace place;
+                place.cwd = info.home;
+                place.map.emplace(folder, workThere + "/" + remote::kSourceArea);
+                if (!needs->bobScript.empty())
+                {
+                    place.builtFrom = remote::recordedFolder(program.exe, folder);
+                    place.workFolder = workThere;
+                }
+                debug = prepareDebug(agent, info, host, wanted, program, options, place, needs->bobScript);
             }
-            return [this, agent, host, name, there, program, result, options, debug]() {
+            const bool noSymbols = program.debug && program.bob && needs->bobScript.empty();
+            return [this, agent, host, name, there, program, result, options, debug, noSymbols]() {
                 report(host, there, result);
+                if (noSymbols)
+                {
+                    say(name + " has no debug information, so no breakpoints: that takes a bobc with -g for Linux, and its libbobrt.a with bobDebug.py beside it");
+                }
                 if (!result.error.empty() || !result.conflicts.empty() || cancel_)
                 {
                     notStarted(program, !result.conflicts.empty() ? "files it was sent with were changed on the host (Output, IDE tab)" : result.error.empty() ? "stopped" : result.error);
@@ -332,7 +356,7 @@ namespace codetools
     }
 
     std::function<void()> HostWorkController::prepareDebug(const std::shared_ptr<remote::Agent>& agent, const remote::HostInfo& info, const std::string& host, const std::string& wanted,
-                                                           const Program& program, const remote::HostProcessOptions& there, const std::string& source)
+                                                           const Program& program, const remote::HostProcessOptions& there, remote::DebugPlace place, const std::string& bobScript)
     {
         std::string error;
         const std::optional<remote::HostDebugger> debugger = findDebugger(agent, host, wanted, error);
@@ -345,7 +369,12 @@ namespace codetools
         {
             return [this, program, error]() { notStarted(program, error); };
         }
-        return [this, agent, info, host, program, there, source, debugger = *debugger, environment]() {
+        std::string scriptError;
+        if (!bobScript.empty() && debugger->adapter == dbg::DapSession::Adapter::Lldb)   // gdb takes it from the program itself
+        {
+            place.bobScript = sendBobScript(*agent, host, place, bobScript, scriptError);
+        }
+        return [this, agent, host, program, there, place, debugger = *debugger, environment, scriptError]() mutable {
             if (cancel_)
             {
                 notStarted(program, "stopped");
@@ -368,11 +397,35 @@ namespace codetools
                 start.options.args += (i == 1 ? "" : " ") + remote::shellQuote(there.args[i]);   // DapSession splits them as a shell does
             }
             start.options.environment = environment;
-            start.debugger = remote::debugSession(agent, debugger, info.home,
-                                                  source.empty() ? std::nullopt : std::optional<remote::PathMap>(std::in_place, workspace_->folder(), source), terminal);
+            if (!scriptError.empty())
+            {
+                say("bob's strings, arrays and objects are shown as plain memory: " + scriptError);
+            }
+            place.terminal = terminal;
+            start.debugger = remote::debugSession(agent, debugger, place);
             say("Debugging " + name + " on " + host + " with " + debugger.program);
             onDebugReady.syncCallFirst(*this, start);
         };
+    }
+
+    std::string HostWorkController::sendBobScript(remote::Agent& agent, const std::string& host, const remote::DebugPlace& place, const std::string& script, std::string& error)
+    {
+        // push() sends files: ours is .codetools/remote/<host>/debug/bobDebug.py.
+        const std::filesystem::path folder = remote::RemoteCMakeBackend::cacheOf(place.map->local(), host) / "debug";
+        const std::filesystem::path file = folder / "bobDebug.py";
+        std::error_code ec;
+        std::filesystem::create_directories(folder, ec);
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << script;
+        out.close();
+        if (!out)
+        {
+            error = "can't write " + file.u8string();
+            return {};
+        }
+        const remote::PushResult sent = remote::push(agent, place.workFolder.substr(place.workFolder.rfind('/') + 1), remote::kDebugArea + std::string("bob"), { { "bobDebug.py", file, false } }, sums_, cancel_, {});
+        error = !sent.conflicts.empty() ? "debug/bob/bobDebug.py in the project's work folder was changed on the host; delete it there" : sent.error;
+        return error.empty() ? place.workFolder + "/" + remote::kDebugArea + "bob/bobDebug.py" : std::string();
     }
 
     std::string HostWorkController::wantedDebugger(const std::string& host)
@@ -503,8 +556,19 @@ namespace codetools
                 start.options.host = host;
                 start.options.core = path;
                 // A program built there has the host's names for the project's files; one built here has them as they are.
-                start.debugger = remote::debugSession(agent, *debugger, home, workspace_->hasFolder()
-                    ? std::optional<remote::PathMap>(std::in_place, workspace_->folder(), sourceFolder()) : std::nullopt);
+                remote::DebugPlace place;
+                place.cwd = home;
+                if (workspace_->hasFolder())
+                {
+                    place.map.emplace(workspace_->folder(), sourceFolder());
+                    place.workFolder = workFolder();
+                    std::error_code ec;
+                    if (std::filesystem::exists(workspace_->folder() / build::bob::Project::kFile, ec))
+                    {
+                        place.builtFrom = workspace_->folder().generic_u8string();   // or a C++ program's: its names stay as they are
+                    }
+                }
+                start.debugger = remote::debugSession(agent, *debugger, place);
                 say("Opening " + name + " on " + host + " with " + debugger->program);
                 onDebugReady.syncCallFirst(*this, start);
             };

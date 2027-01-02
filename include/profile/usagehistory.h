@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace profile {
@@ -22,6 +23,7 @@ public:
         double maxCores = 0.0;
         std::uint64_t minPrivateBytes = 0;
         std::uint64_t maxPrivateBytes = 0;
+        std::optional<UsageCounts> mostCounts;   // each the highest
         std::size_t points = 0;   // how many it is made of
     };
 

@@ -103,7 +103,7 @@ endif()
 
 # cppbuild_tests - presets, problem parsing, the process runner, and a real Ninja build of a tiny project (skipped
 # when no Visual Studio with the C++ tools is installed).
-add_executable(cppbuild_tests test_build.cpp test_build_backend.cpp test_installer.cpp test_bob_build.cpp test_bob_analysis.cpp test_bob_serve.cpp)
+add_executable(cppbuild_tests test_process_tree.cpp test_build.cpp test_build_backend.cpp test_installer.cpp test_bob_build.cpp test_bob_analysis.cpp test_bob_serve.cpp)
 target_link_libraries(cppbuild_tests PRIVATE cppbuild GTest::gtest_main)
 # The bob tests read bobc output captured from real runs, and build with a real bobc when the bob checkout has one.
 target_compile_definitions(cppbuild_tests PRIVATE BOB_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/bob" BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}"
@@ -131,7 +131,7 @@ if(MSVC)
 endif()
 
 # remote_tests - the hosts of docs/remote-host-plan.md, against WSL when there is one (wslssh.h: over ssh too).
-add_executable(remote_tests test_remote.cpp test_remote_git.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_folder.cpp test_remote_copy.cpp test_remote_build.cpp test_remote_link.cpp test_remote_debug.cpp test_remote_terminal.cpp test_remote_cores.cpp test_remote_headers.cpp remotehost.h remotescreen.h tempfolder.h wslssh.h)
+add_executable(remote_tests test_remote.cpp test_remote_git.cpp test_remote_agent.cpp test_remote_push.cpp test_remote_folder.cpp test_remote_copy.cpp test_remote_build.cpp test_remote_link.cpp test_remote_debug.cpp test_remote_bob_debug.cpp test_remote_terminal.cpp test_remote_cores.cpp test_remote_headers.cpp remotehost.h remotescreen.h tempfolder.h wslssh.h)
 target_compile_definitions(remote_tests PRIVATE AGENT_PROGRAMS="${CODETOOLS_AGENT_DIR}" DAP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/dap")
 if(TARGET codetools_agent)
     add_dependencies(remote_tests codetools_agent)
@@ -139,7 +139,8 @@ endif()
 target_link_libraries(remote_tests PRIVATE remote cppdebug git cpptools GTest::gtest_main)
 cpptools_copy_libclang_dll(remote_tests)
 target_compile_definitions(remote_tests PRIVATE CLANG_HEADERS="${CPPCODETOOLS_CLANG_HEADERS}")
-target_compile_definitions(remote_tests PRIVATE BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")
+set(CPPCODETOOLS_BOB_LINUX_ROOT "${CPPCODETOOLS_BOB_ROOT}" CACHE PATH "For remote_tests: a bob checkout whose bobc and runtime are built, with -g for Linux")
+target_compile_definitions(remote_tests PRIVATE BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}" BOB_LINUX_TEST_ROOT="${CPPCODETOOLS_BOB_LINUX_ROOT}")
 if(MSVC)
     target_compile_options(remote_tests PRIVATE /utf-8)
 endif()
@@ -164,7 +165,7 @@ endif()
 
 # scripting_tests - the embedded interpreter, the console engine and the main-thread guards (src/scripting).
 if(CPPTOOLS_SCRIPTING)
-    add_executable(scripting_tests test_scriptconsole.cpp test_scriptide.cpp)
+    add_executable(scripting_tests test_scriptconsole.cpp test_scriptide.cpp test_scriptusage.cpp)
     target_include_directories(scripting_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/scripting")
     target_link_libraries(scripting_tests PRIVATE scripting cpptools_pybind11 GTest::gtest_main)
     target_compile_definitions(scripting_tests PRIVATE PYTHON_HOME_DIR="${CPPTOOLS_PYTHON_HOME}"
@@ -209,6 +210,7 @@ add_executable(ide_tests test_text_edits.cpp ../ide/hosts/TextEdits.cpp test_wor
     test_profile_report.cpp ../ide/profile/ProfileReport.cpp
     test_profiling_build.cpp ../ide/profile/ProfilingBuild.cpp ../src/dbg/codeview.cpp
     test_program_usage_model.cpp ../ide/profile/ProgramUsageModel.cpp ../ide/profile/UsageText.cpp
+    test_usage_marks.cpp ../ide/profile/OutputMarks.cpp ../ide/profile/UsageReport.cpp
     test_file_search.cpp ../ide/FileSearch.cpp
     test_diff_text.cpp ../ide/git/DiffText.cpp ../ide/git/Declarations.cpp
     test_history_model.cpp ../ide/git/HistoryModel.cpp

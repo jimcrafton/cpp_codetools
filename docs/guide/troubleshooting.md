@@ -25,8 +25,10 @@ are, and codetools names them.
 
 **A breakpoint is never hit.** Build a Debug preset, and check that the right target is selected.
 
+**Debugging on a Mac fails.** Install Xcode there and turn on developer mode: `sudo DevToolsSecurity -enable`.
+
 **My program waits for input that I can't give.** Ctrl+F5 on this computer gives it no keyboard. Run it in the Terminal. On a host you type to it in
-the Terminal panel's Program tab.
+the Terminal panel's Program tab, but not under F5 on a Mac.
 
 **Linux code shows errors, or `#ifdef __linux__` is faded.** Pick the host in the Build Host toolbar and build once: the editors need its headers and
 compile commands. If it stays, Output says why after "remote:". Building again picks up a library you installed there.

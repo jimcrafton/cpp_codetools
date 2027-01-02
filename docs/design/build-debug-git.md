@@ -88,7 +88,9 @@ sends it to a folder of its own, and it is started there: in a terminal (below),
 
 F5 and Ctrl+F5 start a program on the host when it was built there (`RunTarget`'s `makeHostPlan` keeps it inside the project's work folder, or the folder opened on the host) or is a
 Linux program built here. For F5, `HostWorkController` asks the host what debuggers it has (`remote/debuggers.h`), makes a `dbg::DapSession` over the
-agent, and hands it over with `onDebugReady`. While connected, `run.start`, `debug.continue` and `debug.restart` are host commands
+agent, and hands it over with `onDebugReady`. `remote::DebugPlace` says what the debugger must know about the program: where its files are, and for a
+bob program built here how its debug information spells the folder and where bob's script is ("bob programs under the debugger" in
+`remote-host-plan.md`). While connected, `run.start`, `debug.continue` and `debug.restart` are host commands
 (`Command::usesHost`): what they start is known only after the build, and a script or MCP may not start anything there.
 
 **A program's terminal on a host.** `remote::HostTerminal` is one pseudo-terminal there with one program in it. Two sides hold it. The Terminal

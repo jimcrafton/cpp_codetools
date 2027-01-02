@@ -108,7 +108,7 @@ FileList filesOf(const fs::path& folder, git::Client* repository, const std::ato
     std::vector<std::string> links;
     std::vector<std::string> modules;
     std::vector<std::string> outside;
-    std::map<std::string, std::string> spelled;   // lower-cased, as first seen
+    std::map<std::string, std::string> spelled;   // foldedName(), as first seen
     std::vector<std::string> twice;
     const auto add = [&](const std::string& path, bool executable) {
         const fs::path file = root / fs::u8path(path);
@@ -124,7 +124,7 @@ FileList filesOf(const fs::path& folder, git::Client* repository, const std::ato
                 outside.push_back(path);
                 return;
             }
-            const auto [seen, fresh] = spelled.emplace(lower(path), path);
+            const auto [seen, fresh] = spelled.emplace(foldedName(path), path);
             if (!fresh) {
                 twice.push_back(path + " / " + seen->second);
                 return;
@@ -230,7 +230,7 @@ FileList filesNamed(const fs::path& folder, const std::vector<std::string>& name
         std::error_code ec;
         if (fs::is_symlink(fs::symlink_status(file, ec)) || !inside(file)) {
             links.push_back(path);
-        } else if (fs::is_regular_file(file, ec) && added.insert(lower(path)).second) {
+        } else if (fs::is_regular_file(file, ec) && added.insert(foldedName(path)).second) {
             list.files.push_back({path, file, false});
         }
     };
@@ -271,6 +271,10 @@ FileList filesNamed(const fs::path& folder, const std::vector<std::string>& name
     return list;
 }
 
+bool tellsChanges(fs::file_time_type written) {
+    return fs::file_time_type::clock::now() - written > std::chrono::seconds(2);
+}
+
 bool SumCache::sum(const fs::path& file, std::string& sum, std::size_t& size, bool& script) {
     std::error_code ec;
     const fs::file_time_type time = fs::last_write_time(file, ec);
@@ -287,6 +291,7 @@ bool SumCache::sum(const fs::path& file, std::string& sum, std::size_t& size, bo
             return true;
         }
     }
+    const bool keep = tellsChanges(time);   // before it is read
     std::ifstream in(file, std::ios::binary);
     if (!in) {
         return false;
@@ -311,7 +316,11 @@ bool SumCache::sum(const fs::path& file, std::string& sum, std::size_t& size, bo
     size = total;
     sum = all.finish();
     std::lock_guard<std::mutex> lock(mutex_);
-    entries_[file] = {time, size, sum, script};
+    if (keep) {
+        entries_[file] = {time, size, sum, script};
+    } else {
+        entries_.erase(file);
+    }
     return true;
 }
 

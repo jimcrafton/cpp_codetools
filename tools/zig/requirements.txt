@@ -1,0 +1,4 @@
+# The C++ compiler that builds codetools_agent for a Mac on Windows (cmake/agent.cmake). In this folder:
+#   python -m venv .venv
+#   .venv\Scripts\python -m pip install --require-hashes --only-binary :all: -r requirements.txt
+ziglang==0.17.1 --hash=sha256:69c3dfc3aff6a297ec4017aa904782c0e450eb988982d7f675d83edce27526fb

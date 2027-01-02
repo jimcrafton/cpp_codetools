@@ -28,6 +28,11 @@ public:
         // Between a file here and the debugger's name for it. Unset, or an empty result: the same name on both sides.
         std::function<std::string(const std::filesystem::path& file)> toHost;
         std::function<std::filesystem::path(const std::string& file)> toLocal;
+        // lldb only: commands before it loads the program, also for a core dump.
+        std::vector<std::string> initCommands;
+        // A bob program built on Windows. gdb gets lost in its file names, so they are asked for as they were recorded; and it has no main,
+        // so gdb's first stop is in bobMain.
+        bool bob = false;
         // Where the program runs, for the first launch; its end is always said. Unset: without a terminal.
         std::shared_ptr<ProgramTerminal> terminal;
     };

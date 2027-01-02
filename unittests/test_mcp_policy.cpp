@@ -30,7 +30,7 @@ TEST(McpPolicy, NamesRoundTripAndAnythingElseIsRefused) {
 }
 
 TEST(McpPolicy, ReadOnlyOnlyReads) {
-    for (const char* tool : {"ide_status", "list_documents", "read_document", "list_commands", "read_output", "build_presets",
+    for (const char* tool : {"ide_status", "list_documents", "read_document", "list_commands", "read_output", "usage_report", "build_presets",
                              "build_status", "build_output", "list_problems", "cmake_target", "debug_stack", "debug_locals"}) {
         EXPECT_EQ(McpPolicy::levelOf(tool), PolicyLevel::ReadOnly) << tool;
     }

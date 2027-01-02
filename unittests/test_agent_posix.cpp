@@ -5,6 +5,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <csignal>
 #include <mutex>
@@ -262,4 +264,30 @@ TEST(Agent, TheLoginShellsPathIsUsed) {
     EXPECT_EQ(env.at("PATH").front(), '/');
     EXPECT_FALSE(findOnPath("sh", env).empty());
     EXPECT_TRUE(findOnPath("no-such-program-here", env).empty());
+}
+
+TEST(AgentTools, LldbDapIsFoundWhereXcodeKeepsIt) {
+    namespace fs = std::filesystem;
+    std::string name = (fs::canonical(fs::temp_directory_path()) / "codetools-tools-XXXXXX").string();
+    ASSERT_NE(::mkdtemp(name.data()), nullptr);
+    const fs::path base = name;
+    const fs::path xcode = base / "My Xcode.app" / "Contents" / "Developer";
+    const auto program = [](const fs::path& file, const std::string& text) {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << text;
+        fs::permissions(file, fs::perms::owner_all);
+    };
+    program(xcode / "usr" / "bin" / "lldb-dap", "#!/bin/sh\n");
+    program(xcode / "usr" / "bin" / "gdb", "#!/bin/sh\n");
+    const Environment env{{"PATH", (base / "bin").string()}};
+    EXPECT_EQ(agent::findTool("lldb-dap", env), fs::path()) << "no Xcode";
+    program(base / "bin" / "xcode-select", "#!/bin/sh\n[ \"$1\" = -p ] && echo '" + xcode.string() + "'\n");
+    EXPECT_EQ(agent::findTool("lldb-dap", env), xcode / "usr" / "bin" / "lldb-dap");
+    EXPECT_EQ(agent::findTool("gdb", env), fs::path()) << "only the debugger it has";
+    program(base / "bin" / "lldb-dap", "#!/bin/sh\n");
+    EXPECT_EQ(agent::findTool("lldb-dap", env), base / "bin" / "lldb-dap") << "the PATH comes first";
+    fs::remove(base / "bin" / "lldb-dap");
+    program(base / "bin" / "xcode-select", "#!/bin/sh\nexit 2\n");
+    EXPECT_EQ(agent::findTool("lldb-dap", env), fs::path());
+    fs::remove_all(base);
 }

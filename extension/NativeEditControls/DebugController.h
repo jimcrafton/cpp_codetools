@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -33,6 +34,7 @@ namespace CodeToolsVsix
             std::uint32_t selectedFrame = 0;
             bool newStop = false;          // it has just stopped, at `current`
             dbg::StopInfo stop;
+            std::optional<std::uint32_t> processId;   // as the snapshot's, but never one of another computer
             dbg::SourceLocation selected;  // the selected frame's source line (== current for frame 0)
         };
         using ChangedHandler = std::function<void(const Report&)>;

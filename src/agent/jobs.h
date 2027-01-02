@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -121,6 +122,8 @@ private:
 };
 
 // Runs it, for at most `seconds`. False: it didn't start or was ended.
+// On the PATH; a debugger also where Xcode keeps it, which is on no PATH. Empty: not there.
+std::filesystem::path findTool(const std::string& name, const build::Environment& env, const std::atomic<bool>* killed = nullptr);
 bool runFor(const build::ProcessOptions& options, int seconds, std::vector<std::string>& lines, const std::atomic<bool>* killed = nullptr);
 
 // Our environment with the PATH of the user's login shell: ssh's own lacks what their profile adds.

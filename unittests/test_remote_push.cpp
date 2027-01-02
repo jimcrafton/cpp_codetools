@@ -399,6 +399,25 @@ TEST_F(RemotePush, ABobProgramBuiltHereRunsThere) {
     EXPECT_EQ(result.lines, (Names{"twice 21 is 42"}));
 }
 
+// A sum is kept only for a file whose time would show the next write.
+TEST(RemoteSums, AFileWrittenTwiceAtOnceIsReadTwice) {
+    const TempFolder f("sums");
+    SumCache sums;
+    const auto sum = [&sums, &f](const char* text, fs::file_time_type time) {
+        f.write("a", text);
+        fs::last_write_time(f.path() / "a", time);
+        std::string out;
+        std::size_t size = 0;
+        bool script = false;
+        EXPECT_TRUE(sums.sum(f.path() / "a", out, size, script));
+        return out;
+    };
+    const fs::file_time_type now = fs::file_time_type::clock::now();
+    EXPECT_NE(sum("one", now), sum("uno", now));
+    const fs::file_time_type before = now - std::chrono::hours(1);
+    EXPECT_EQ(sum("one", before), sum("uno", before)) << "it isn't read again";
+}
+
 TEST(RemoteElf, SaysWhatAProgramNeeds) {
     NEEDS_AGENT();
     const fs::path agent = fs::path(AGENT_PROGRAMS) / "codetools_agent-linux-x86_64";
@@ -415,6 +434,10 @@ TEST(RemoteElf, SaysWhatAProgramNeeds) {
     ASSERT_TRUE(ls);
     EXPECT_NE(ls->interpreter.find("ld-linux"), std::string::npos);
     EXPECT_EQ(ls->glibc.rfind("2.", 0), 0u) << ls->glibc;
+    EXPECT_EQ(ls->bobScript, "") << "not a bob program";
+    EXPECT_EQ(recordedFolder(f.path() / "ls", "D:/Some/Folder"), "D:/Some/Folder") << "not in it";
+    f.write("names", std::string("\0d:/some/folder2\0d:/SOME/folder/a.bob\0", 38));
+    EXPECT_EQ(recordedFolder(f.path() / "names", "D:/Some/Folder"), "d:/SOME/folder");
 
     f.write("text", "hello");
     EXPECT_FALSE(readProgram(f.path() / "text"));
