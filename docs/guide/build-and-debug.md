@@ -33,6 +33,8 @@ Building saves your files first. The Build panel shows progress and output.
 | Restart | Ctrl+Shift+F5 |
 | Stop | Shift+F5 |
 
+The status bar names the program that runs or is paused. When one started with Ctrl+F5 ends, it gives the exit code.
+
 F5 and Ctrl+F5 build the target first. Arguments, environment variables and the working folder are set in **Debug > Launch Settings...**
 
 A program started with Ctrl+F5 on this computer has no keyboard input. If it needs some, run it in the Terminal panel.

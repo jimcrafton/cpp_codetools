@@ -60,6 +60,8 @@ namespace codetools
         bool resumeProgram();   // false: none waits
         // Something runs, or waits for its build: nothing else is started.
         bool busy() const;
+        // What runs or is debugged now, for the status bar: "Running app.exe", "Paused: app.exe"; empty when nothing does.
+        std::string activity() const;
         // Without a target named, what starts is the "Start Debugging..." dialog's last program, not one that is built.
         bool startsLaunchChoice() const;
         void endSuspended();

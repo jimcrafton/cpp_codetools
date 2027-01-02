@@ -225,7 +225,7 @@ cpptools_copy_libclang_dll(ide_tests)
 add_dependencies(ide_tests paths_tests)   # test_pty_session runs it for its colours
 add_executable(profile_stub fixtures/profile_stub.cpp)   # test_profile_recorder: the collector and codetools_profile
 add_dependencies(ide_tests profile_stub profile_load codetools_profile)
-target_compile_definitions(ide_tests PRIVATE COLOUR_TEST_EXE="$<TARGET_FILE:paths_tests>"
+target_compile_definitions(ide_tests PRIVATE COLOUR_TEST_EXE="$<TARGET_FILE:paths_tests>" CMAKE_TEST_EXE="${CMAKE_COMMAND}"
     PROFILE_STUB_EXE="$<TARGET_FILE:profile_stub>" PROFILE_LOAD_EXE="$<TARGET_FILE:profile_load>" PROFILE_TOOL_EXE="$<TARGET_FILE:codetools_profile>"
     TERMINAL_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/terminal"
     IDE_TEST_TEMPLATES="${CMAKE_SOURCE_DIR}/ide/Resources/templates" NEWUI_TEST_ROOT="${newui_SOURCE_DIR}" BOB_TEST_ROOT="${CPPCODETOOLS_BOB_ROOT}")

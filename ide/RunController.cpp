@@ -577,10 +577,12 @@ namespace codetools
             char seconds[32];
             std::snprintf(seconds, sizeof(seconds), " (%.1f s)", std::chrono::duration<double>(std::chrono::steady_clock::now() - programSince_.load()).count());
             const bool stopped = code == build::Process::kKilledExitCode;
-            OutputController::appendProgram("== " + name + (stopped ? " stopped" : " exited with code " + exitText(code)) + seconds + " ==");
-            loop->post(this, [this, run]() {   // withdrawn by shutdown()
+            const std::string how = name + (stopped ? " stopped" : " exited with code " + exitText(code)) + seconds;
+            OutputController::appendProgram("== " + how + " ==");
+            loop->post(this, [this, run, how]() {   // withdrawn by shutdown()
                 if (run == programRun_)
                 {
+                    context_->status(how);
                     programEnded();
                 }
                 context_->commands->invalidate();
@@ -602,6 +604,23 @@ namespace codetools
             return;
         }
         programStarted();
+    }
+
+    std::string RunController::activity() const
+    {
+        if (debugger_->active())
+        {
+            const std::optional<DebuggerController::Launch>& launched = debugger_->launched();   // none for a program attached to, or a core dump
+            const std::string name = launched ? launched->options.exe.filename().u8string() : std::string();
+            const std::string state = debugger_->stateText();
+            return name.empty() ? state : state + (state == "Paused" ? ": " : " ") + name;
+        }
+        if (program_.running() && !programWaits_)
+        {
+            return "Running " + programName_;
+        }
+        const std::string there = hostWork_->program();
+        return there.empty() ? there : "Running " + there;
     }
 
     void RunController::programStarted()

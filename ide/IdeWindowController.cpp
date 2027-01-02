@@ -576,7 +576,7 @@ namespace codetools
                 mcp_->start(options_.mcpPipe);
             }
             newui::RunLoop::current().postDelayed(this, std::chrono::milliseconds(250), [this]() {
-                statusDebug_->setText(debugger_->stateText());
+                statusDebug_->setText(run_->activity());
                 return false;   // repeats
             });
             if (maximized)

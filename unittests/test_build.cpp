@@ -1,6 +1,7 @@
 #include <build/devenv.h>
 #include <build/diagnostics.h>
 #include <build/directories.h>
+#include <build/fileusers.h>
 #include <build/presets.h>
 #include <build/process.h>
 #include <build/session.h>
@@ -821,6 +822,71 @@ TEST(BuildSessionTest, ANinjaBuildReportsItsErrorAndThenSucceedsWhenFixed) {
     EXPECT_TRUE(session.diagnostics().empty());
     EXPECT_TRUE(fs::exists(dir.path() / "out" / "ninja-debug" / "tiny.exe"));
     EXPECT_NE(status.summary.find("Build succeeded"), std::string::npos) << status.summary;
+}
+
+TEST(BuildSessionTest, ALinkThatFailsBecauseTheProgramRunsSaysSo) {
+    if (!haveVisualStudio()) {
+        GTEST_SKIP() << "no Visual Studio with the C++ tools";
+    }
+    TempDir dir;
+    writeProject(dir, "#include <cstdio>\nint main()\n{\n    return std::getchar();\n}\n");
+    BuildSession session(devEnvCache());
+    session.setFolder(dir.path());
+    std::string error;
+    ASSERT_TRUE(session.start(Action::Build, "", error)) << error;
+    ASSERT_TRUE(session.waitIdle(std::chrono::minutes(3)));
+    ASSERT_TRUE(session.status().succeeded) << session.status().summary;
+
+    Process program;
+    ProcessOptions options;
+    options.args = {(dir.path() / "out" / "ninja-debug" / "tiny.exe").u8string()};
+    options.input = true;   // it waits for a key
+    ASSERT_TRUE(program.start(options, [](const std::string&) {}, [](int) {}, error)) << error;
+    dir.write("main.cpp", "#include <cstdio>\nint main()\n{\n    return std::getchar() + 1;\n}\n");
+    ASSERT_TRUE(session.start(Action::Build, "", error)) << error;
+    ASSERT_TRUE(session.waitIdle(std::chrono::minutes(3)));
+    EXPECT_FALSE(session.status().succeeded);
+    EXPECT_EQ(session.status().errors, 1u) << session.status().summary;
+    const std::string why = "tiny.exe is in use by tiny.exe (process " + std::to_string(program.pid()) + ")";
+    const std::vector<Diagnostic> problems = session.diagnostics();
+    ASSERT_FALSE(problems.empty());
+    EXPECT_NE(problems[0].message.find(why), std::string::npos) << problems[0].code << " " << problems[0].message;
+    std::size_t next = 0;
+    const std::vector<std::string> output = session.output(0, next);
+    EXPECT_TRUE(std::any_of(output.begin(), output.end(), [&](const std::string& l) { return l.rfind(why, 0) == 0; }));
+
+    program.kill();
+    program.wait();
+    ASSERT_TRUE(session.start(Action::Build, "", error)) << error;
+    ASSERT_TRUE(session.waitIdle(std::chrono::minutes(3)));
+    EXPECT_TRUE(session.status().succeeded) << session.status().summary;
+}
+
+TEST(FileUsers, AFileNobodyUsesHasNoneAndThisProgramUsesItself) {
+    wchar_t self[MAX_PATH] = {};
+    ::GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const std::vector<FileUser> users = usersOf(self);
+    EXPECT_TRUE(std::any_of(users.begin(), users.end(), [](const FileUser& u) { return u.pid == ::GetCurrentProcessId(); }));
+
+    Diagnostic d;
+    d.code = "LNK1104";
+    d.message = "cannot open file '" + fs::path(self).filename().u8string() + "'";
+    EXPECT_NE(whyNotWritten(d, {fs::path(self).parent_path()}).find("this codetools window"), std::string::npos);
+    EXPECT_EQ(whyNotWritten(d, {}), "") << "not found without its folder";
+    d.code = "LNK1168";
+    d.message = "cannot open " + fs::path(self).u8string() + " for writing";
+    EXPECT_NE(whyNotWritten(d, {}), "");
+    d.code = "LNK2019";
+    EXPECT_EQ(whyNotWritten(d, {}), "") << "another kind of error";
+
+    TempDir dir;
+    dir.write("free.exe", "x");
+    EXPECT_TRUE(usersOf(dir.path() / "free.exe").empty());
+    d.code = "LNK1104";
+    d.message = "cannot open file 'free.exe'";
+    EXPECT_EQ(whyNotWritten(d, {dir.path()}), "");
+    d.message = "cannot open file 'none.lib'";
+    EXPECT_EQ(whyNotWritten(d, {dir.path()}), "");
 }
 
 TEST(BuildSessionTest, CancelStopsARunningConfigure) {

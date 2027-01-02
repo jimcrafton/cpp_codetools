@@ -22,10 +22,10 @@ std::string read(const std::filesystem::path& file) {
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
-// cmake reads the preset files itself, and more strictly than we do.
+// cmake reads the preset files itself, and more strictly than we do. The one that configured this build: none needs to be on the PATH.
 std::string listedByCMake(const std::filesystem::path& folder) {
     build::ProcessOptions list;
-    list.args = {build::findOnPath("cmake", build::currentEnvironment()).u8string(), "--list-presets=all"};
+    list.args = {CMAKE_TEST_EXE, "--list-presets=all"};
     list.cwd = folder;
     std::vector<std::string> lines;
     std::string all;

@@ -604,6 +604,7 @@ add_library(cppbuild STATIC
     src/build/lines.h
     src/build/presets.cpp
     src/build/diagnostics.cpp
+    src/build/fileusers.cpp
     src/build/process.cpp
     src/build/processtree.cpp
     src/build/devenv.cpp
@@ -626,6 +627,7 @@ add_library(cppbuild STATIC
     include/build/cmakebackend.h
     include/build/presets.h
     include/build/diagnostics.h
+    include/build/fileusers.h
     include/build/process.h
     include/build/processtree.h
     include/build/devenv.h
@@ -636,7 +638,7 @@ add_library(cppbuild STATIC
 target_include_directories(cppbuild PUBLIC include PRIVATE "${newui_SOURCE_DIR}/3rdparty/json5/include")
 # cmakemodel reads the File API reply: the targets the build panel offers. lex: bob's units and imports (its outline).
 # mcp: JSON helpers for `bobc --diagnostics=json`'s lines.
-target_link_libraries(cppbuild PUBLIC cmakemodel PRIVATE lex mcp dbghelp)   # dbghelp: bob's crash dumps
+target_link_libraries(cppbuild PUBLIC cmakemodel PRIVATE lex mcp dbghelp rstrtmgr)   # dbghelp: bob's crash dumps; rstrtmgr: who uses a file
 # bob's front end, compiled in from a bob checkout (bob's docs/tooling.md). Without one the IDE builds with bob analysis off.
 set(CPPCODETOOLS_BOB_ROOT "${CPPCODETOOLS_DEPS_DIR}/bob" CACHE PATH "A bob checkout: its tooling libraries for the IDE, and its programs and bobc for the tests")
 if(EXISTS "${CPPCODETOOLS_BOB_ROOT}/src/tooling/CMakeLists.txt")

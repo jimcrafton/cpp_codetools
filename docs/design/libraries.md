@@ -54,7 +54,7 @@ The C++ knowledge of the IDE, on libclang's C API. `clang-c` headers stay inside
 A symbol's identity across files is its **USR**, libclang's stable name for a declaration.
 
 **Quarantine.** libclang can recover from a crash of its own, but the same text would crash it on every pass. Every libclang parse
-therefore goes through `detail::parseUnit`, `reparseUnit` and `codeCompleteAt` (`src/clangunit.cpp`), which refuse a text that crashed
+therefore goes through `detail::parseUnit`, `IndexSession`, `reparseUnit` and `codeCompleteAt` (`src/clangunit.cpp`), which refuse a text that crashed
 before with the same flags. Don't call `clang_parseTranslationUnit` anywhere else. The LibTooling passes have no such recovery.
 
 ## cpptools_codegen

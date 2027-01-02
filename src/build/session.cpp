@@ -1,4 +1,5 @@
 #include "build/session.h"
+#include "build/fileusers.h"
 
 #include "build/bobproject.h"
 #include "build/cmakebackend.h"
@@ -315,9 +316,20 @@ bool BuildSession::step(const Backend& backend, const std::vector<std::string>& 
         runner_ = runner;
     }
     line("> " + commandLine(args));
-    const auto addDiagnostics = [this](std::vector<Diagnostic> found) {
+    std::vector<std::filesystem::path> folders;   // where a tool's relative file names may be; none for a build on a host
+    if (backend.host().empty()) {
+        folders = {backend.buildDir(status().choice), backend.folder()};
+    }
+    const auto addDiagnostics = [this, &folders](std::vector<Diagnostic> found) {
         if (found.empty()) {
             return;
+        }
+        for (Diagnostic& d : found) {
+            const std::string why = folders.empty() ? std::string() : whyNotWritten(d, folders);   // now, while it is in use
+            if (!why.empty()) {
+                d.message += ". " + why;
+                line(why);
+            }
         }
         std::lock_guard<std::mutex> lock(mutex_);
         for (Diagnostic& d : found) {

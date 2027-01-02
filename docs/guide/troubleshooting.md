@@ -23,6 +23,9 @@ are, and codetools names them.
 
 **CMake or the compiler isn't found.** Install Visual Studio's C++ tools, or add the folder with the tool under **Options > Build > Tools and Directories**.
 
+**The linker can't open the program (LNK1104, LNK1168).** It is still running. The error in Problems names the program that uses the file: end it and
+build again. If it is codetools itself, built from this project, close that window and build from another copy, or build another preset.
+
 **A breakpoint is never hit.** Build a Debug preset, and check that the right target is selected.
 
 **Debugging on a Mac fails.** Install Xcode there and turn on developer mode: `sudo DevToolsSecurity -enable`.

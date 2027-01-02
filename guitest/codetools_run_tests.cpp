@@ -280,6 +280,11 @@ TEST(CodetoolsRunGui, TheBuildToolbarBuildsCancelsAndPicksTheTarget) {
     EXPECT_TRUE(waitFor(std::chrono::seconds(10), [&]() { return app.textOf("buildTarget").rfind("All targets", 0) != 0; })) << app.textOf("buildTarget");
 }
 
+// A part of the status bar.
+bool paneShows(guitest::App& app, const std::string& pane, const std::string& needle, std::chrono::seconds timeout = std::chrono::seconds(20)) {
+    return waitFor(timeout, [&]() { return app.property(pane, "text").find(needle) != std::string::npos; });
+}
+
 // The Debug toolbar: steps only while stopped, one button that starts and continues, Restart.
 TEST(CodetoolsRunGui, TheDebugToolbarFollowsTheDebugger) {
     RunProject project(kMain);
@@ -305,6 +310,7 @@ TEST(CodetoolsRunGui, TheDebugToolbarFollowsTheDebugger) {
     EXPECT_TRUE(enabledIs(app, bar + "debug.stop", true)) << "while it builds";
     ASSERT_TRUE(textShows(app, "debugStatus", "main.cpp:10", kBuildTime)) << app.textOf("debugStatus") << "\n" << app.textOf("outputText");
     ASSERT_TRUE(enabledIs(app, bar + "debug.stepOver", true));
+    EXPECT_TRUE(paneShows(app, "statusDebug", "Paused: tiny.exe")) << app.property("statusDebug", "text");
     EXPECT_FALSE(app.find(bar + "debug.break").enabled);
     EXPECT_FALSE(app.find(bar + "run.start").enabled);
     EXPECT_TRUE(tooltipIs("debug.continue", "Continue (F5)")) << app.tooltipText();
@@ -319,17 +325,21 @@ TEST(CodetoolsRunGui, TheDebugToolbarFollowsTheDebugger) {
     EXPECT_TRUE(enabledIs(app, bar + "debug.stepOver", false));
     EXPECT_TRUE(enabledIs(app, bar + "debug.stop", false));
     EXPECT_TRUE(enabledIs(app, bar + "run.start", true));
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.property("statusDebug", "text") == "\"\""; })) << app.property("statusDebug", "text");
 }
 
-// A program run without the debugger: Stop goes out by itself when it ends.
+// A program run without the debugger: the status bar names it, and Stop goes out by itself when it ends.
 TEST(CodetoolsRunGui, StopFollowsARunProgramToItsEnd) {
-    RunProject project(kMain);
+    RunProject project("#include <chrono>\n#include <thread>\nint main()\n{\n    std::this_thread::sleep_for(std::chrono::seconds(4));\n    return 3;\n}\n");
     guitest::App app(CODETOOLS_EXE, project.arguments());
     ASSERT_TRUE(textShows(app, "buildPreset", "Ninja Debug"));
     app.click("toolbar.debug.run.start");
     EXPECT_TRUE(enabledIs(app, "toolbar.debug.debug.stop", true));
     ASSERT_TRUE(waitFor(kBuildTime, [&]() { return fs::exists(project.exe()); }));
+    EXPECT_TRUE(paneShows(app, "statusDebug", "Running tiny.exe", kBuildTime)) << app.property("statusDebug", "text");
     EXPECT_TRUE(enabledIs(app, "toolbar.debug.debug.stop", false, kBuildTime));
+    EXPECT_TRUE(paneShows(app, "statusMessage", "tiny.exe exited with code 3")) << app.property("statusMessage", "text");
+    EXPECT_TRUE(waitFor(std::chrono::seconds(5), [&]() { return app.property("statusDebug", "text") == "\"\""; })) << app.property("statusDebug", "text");
 }
 
 // Running from the Products tab (docs/ide-plan.md): a product is started, debugged and built whatever target is selected.

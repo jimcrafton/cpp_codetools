@@ -577,6 +577,7 @@ namespace codetools
 
     void HostWorkController::launch(const std::shared_ptr<remote::Agent>& agent, const std::string& host, const std::string& name, const remote::HostProcessOptions& given, bool inTerminal)
     {
+        program_ = name + " on " + host;
         remote::HostProcessOptions wanted = given;
         if (CodeToolsVsix::Settings::instance().getBool(CodeToolsVsix::Settings::kRemoteCoreDumps))
         {

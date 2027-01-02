@@ -9,6 +9,7 @@
 
 #include <newui/controllers.h>
 #include <newui/delegate.h>
+#include <newui/runloop.h>
 
 #include <atomic>
 #include <chrono>

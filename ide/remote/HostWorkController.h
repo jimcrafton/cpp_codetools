@@ -63,6 +63,8 @@ namespace codetools
                   TerminalController& terminals, QuickPickController& quickPick, HostFolderController& hostFolder);
         bool connected() const;
         bool busy() const { return working_ || process_.running() || (terminal_ && terminal_->running()); }
+        // The program that runs there without a debugger, "app on Dev box"; empty: none.
+        std::string program() const { return process_.running() || (terminal_ && terminal_->running()) ? program_ : std::string(); }
         // The open project's work folder on the connected host.
         std::string workFolder() const;
         // Where it is built there, and its files in that: the work folder and the pushed project, or for a folder opened on the host just that one.
@@ -124,6 +126,7 @@ namespace codetools
         TerminalController* terminals_ = nullptr;
         QuickPickController* quickPick_ = nullptr;
         std::vector<remote::HostCore> cores_;     // what the quick pick shows
+        std::string program_;              // the last one started without a debugger, and where
         remote::HostProcess process_;
         std::shared_ptr<remote::HostTerminal> terminal_;   // of the last program run without a debugger
         std::thread worker_;

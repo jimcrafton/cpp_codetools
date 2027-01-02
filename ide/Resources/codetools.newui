@@ -548,8 +548,9 @@
           },
           {
             type: "StatusPane",
+            // What runs or is debugged.
             name: "statusDebug",
-            desiredSize: { type: "Size", width: 140, height: 0 },
+            desiredSize: { type: "Size", width: 220, height: 0 },
             desiredSizeOverride: true,
             text: "",
             layoutParams: { type: "FlexLayoutParams", weight: 0 }
