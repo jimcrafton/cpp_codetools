@@ -343,7 +343,8 @@ A third way, running the index and clangd on the host, needs LLVM in the agent f
 - First copy with `tar`, as RH-5 does. Measured in WSL for 5,000 files (40 MB): listing 0.01 s, hashing 0.16 s, packing 0.1 s. Writing them here
   took RH-5 4 to 6 s for as many. Above 50,000 files or 1 GB it asks before going on.
 - A manifest keeps, for each file, the hash both sides last had in common. Everything below is decided by it.
-- Names that Windows can't have, or that differ only in capitals, are listed and not copied.
+- Names that Windows can't have (devices too, with `COM` and a superscript digit, `CONIN$`), or files and folders that differ only in capitals by NTFS's
+  rules, are listed and not copied (`src/remote/hostfiles.cpp`).
 
 **Saving**
 

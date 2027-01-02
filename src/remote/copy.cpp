@@ -4,7 +4,6 @@
 #include "remote/sha256.h"
 
 #include <algorithm>
-#include <cctype>
 #include <system_error>
 #include <utility>
 
@@ -22,10 +21,40 @@ constexpr const char* kListFile = "files";
 constexpr const char* kBaseFile = "base";
 constexpr std::size_t kSlack = 16u << 20;   // of old versions in "base" that isn't worth a rewrite
 
-std::string lower(std::string text) {
-    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return text;
-}
+// The files and folders that have a place here, by what Windows takes for the same name.
+class Spellings {
+public:
+    void add(const std::string& path) {
+        each(path, [this](const std::string& part) {
+            seen_.emplace(foldedName(part), part);
+            return true;
+        });
+    }
+    // The one that has the place of this path, or of a folder it is in, with other capitals. Empty: none.
+    std::string other(const std::string& path) const {
+        std::string found;
+        each(path, [this, &found](const std::string& part) {
+            const auto there = seen_.find(foldedName(part));
+            found = there != seen_.end() && there->second != part ? there->second : std::string();
+            return found.empty();
+        });
+        return found;
+    }
+
+private:
+    // "a", "a/b", "a/b/c" until `visit` says false.
+    template <typename Visit>
+    static void each(const std::string& path, Visit visit) {
+        for (std::size_t at = path.find('/'); at != std::string::npos; at = path.find('/', at + 1)) {
+            if (!visit(path.substr(0, at))) {
+                return;
+            }
+        }
+        visit(path);
+    }
+
+    std::map<std::string, std::string> seen_;
+};
 
 // Has a name on Windows, all of it.
 bool windowsPath(const std::string& path) {
@@ -280,9 +309,9 @@ void HostCopy::scan(const std::string& below, std::map<std::string, Here>& found
     fs::recursive_directory_iterator it(start, fs::directory_options::skip_permission_denied, ec);
     for (const fs::recursive_directory_iterator end; !ec && it != end; it.increment(ec)) {
         std::error_code one;
-        const std::string name = lower(it->path().filename().u8string());
+        const std::string name = foldedName(it->path().filename().u8string());
         const fs::file_type type = it->symlink_status(one).type();
-        if (name == ".git" || name == ".codetools") {
+        if (name == foldedName(".git") || name == foldedName(".codetools")) {
             if (type == fs::file_type::directory) {
                 it.disable_recursion_pending();
             }
@@ -339,7 +368,7 @@ bool HostCopy::folderFor(const std::string& path) {
     fs::create_directories(to, ec);
     const fs::path real = fs::canonical(to, ec);
     // It may be written with other capitals here; another place it may not be.
-    if (ec || lower(real.u8string()) != lower(to.u8string())) {
+    if (ec || foldedName(real.u8string()) != foldedName(to.u8string())) {
         return false;
     }
     checked_.insert(parent);
@@ -438,7 +467,7 @@ HostCopy::Result HostCopy::receive(HostFolder& host, const std::vector<Listed>& 
 void HostCopy::setBusy(const std::vector<std::string>& paths) {
     busy_.clear();
     for (const std::string& path : paths) {
-        busy_.insert(lower(path));
+        busy_.insert(foldedName(path));
     }
 }
 
@@ -451,7 +480,7 @@ bool HostCopy::bring(HostFolder& host, const std::vector<Listed>& files, const s
     std::vector<std::string> large;
     std::vector<std::string> twice;
     std::set<std::string> old;
-    std::map<std::string, std::string> spelled;   // lower-cased, as first seen
+    Spellings spelled;
     std::size_t bytes = 0;
     for (const Listed& file : files) {
         const auto entry = entries_.find(file.path);
@@ -475,9 +504,10 @@ bool HostCopy::bring(HostFolder& host, const std::vector<Listed>& files, const s
             names.push_back(shown(file.path));
         } else if (file.size > limits_.fileBytes) {
             large.push_back(shown(file.path));
-        } else if (!spelled.emplace(lower(file.path), file.path).second) {
-            twice.push_back(shown(file.path) + " / " + shown(spelled[lower(file.path)]));
+        } else if (const std::string other = spelled.other(file.path); !other.empty()) {
+            twice.push_back(shown(file.path) + " / " + shown(other));
         } else {
+            spelled.add(file.path);
             bytes += !known || entry->second.stamp != file.stamp ? file.size : 0;
             there[file.path] = file;
         }
@@ -549,7 +579,7 @@ bool HostCopy::bring(HostFolder& host, const std::vector<Listed>& files, const s
             } else if (is == Is::Missing) {
                 missing.push_back(path);
             }
-        } else if (is != Is::Changed && busy_.count(lower(path)) != 0) {
+        } else if (is != Is::Changed && busy_.count(foldedName(path)) != 0) {
             Listed later;
             later.kind = file.executable ? Listed::Kind::Program : Listed::Kind::File;
             later.size = file.size;
@@ -575,7 +605,7 @@ bool HostCopy::bring(HostFolder& host, const std::vector<Listed>& files, const s
             Fetched file;
             file.error = Fetched::kGone;
             addConflict(path, file, {}, result);
-        } else if (busy_.count(lower(path)) != 0) {
+        } else if (busy_.count(foldedName(path)) != 0) {
             Listed later;
             later.kind = Listed::Kind::Gone;
             later.stamp = entries_[path].stamp;
@@ -588,16 +618,16 @@ bool HostCopy::bring(HostFolder& host, const std::vector<Listed>& files, const s
 
     if (!all) {
         // Beside a name that Windows can't tell from it. The whole list shows that by itself.
-        std::map<std::string, std::string> names;
+        Spellings names;
         for (const auto& [path, entry] : entries_) {
-            names.emplace(lower(path), path);
+            names.add(path);
         }
         std::vector<std::string> beside;
         for (auto it = there.begin(); it != there.end();) {
-            const auto other = names.find(lower(it->first));
-            const bool out = other != names.end() && other->second != it->first && entries_.count(it->first) == 0;
+            const std::string other = entries_.count(it->first) == 0 ? names.other(it->first) : std::string();
+            const bool out = !other.empty();
             if (out) {
-                beside.push_back(shown(it->first) + " / " + shown(other->second));
+                beside.push_back(shown(it->first) + " / " + shown(other));
             }
             it = out ? there.erase(it) : std::next(it);
         }

@@ -743,6 +743,7 @@ add_library(remote STATIC
     include/remote/debuggers.h
     include/remote/debugpipe.h
     src/remote/headers.cpp
+    src/remote/hostfiles.cpp
     src/remote/hostfiles.h
     include/remote/headers.h
     src/remote/cmakebackend.cpp

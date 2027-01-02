@@ -118,7 +118,7 @@ codetools asks whether it may save into that folder. It then works on a copy on 
   them. A file with unsaved edits stays as it is, and its tab says *changed on Dev box too*: save it to merge both, or close it without saving to get the host's.
   After a lost connection everything is compared once you connect again. codetools doesn't connect again by itself.
 - Deleting more than 20 files at once, or all there are, is asked about before they are deleted there.
-- **What stays on the host:** what git ignores, `.git`, links, submodules, files over 10 MB, and names Windows can't have. Output lists them. New files here
+- **What stays on the host:** what git ignores, `.git`, links, submodules, files over 10 MB, and names Windows can't have or can't tell apart (`Src` and `src`). Output lists them. New files here
   that git ignores there, and build folders, aren't sent. Above 50,000 files or 1 GB it asks first.
 - **Build, F5 and Ctrl+F5** work in that folder itself, for a CMake project. Nothing is pushed: what you changed goes there first, and a file that was changed
   on both sides has to be merged before the build starts. There is no Build Host to pick, as this computer doesn't build it; without a connection,
